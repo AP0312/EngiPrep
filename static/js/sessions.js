@@ -139,4 +139,37 @@ function renderProgressDrawer() {
   }
 
   body.innerHTML = html;
+
+  // Hydrate Analytics Dashboard (Streak, Avg Time, Weak-Topic Heatmap, Retry Queue)
+  fetch('/api/analytics').then(r => r.ok ? r.json() : null).then(analytics => {
+    if (!analytics) return;
+    let extra = `
+      <div class="analytics-kpi-grid">
+        <div class="analytics-kpi"><span class="analytics-kpi-val">${analytics.streak_days}d</span><span class="analytics-kpi-lbl">Streak</span></div>
+        <div class="analytics-kpi"><span class="analytics-kpi-val">${analytics.total_sessions}</span><span class="analytics-kpi-lbl">Sessions</span></div>
+        <div class="analytics-kpi"><span class="analytics-kpi-val">${analytics.avg_duration_min}m</span><span class="analytics-kpi-lbl">Avg Time</span></div>
+      </div>`;
+
+    if (Array.isArray(analytics.heatmap) && analytics.heatmap.length) {
+      extra += `<div class="analytics-block"><h4>Weak-Topic Heatmap</h4><div class="heatmap-grid">` +
+        analytics.heatmap.map(item => {
+          const cls = item.pass_rate >= 70 ? 'hm-good' : (item.pass_rate >= 40 ? 'hm-mid' : 'hm-low');
+          const lbl = CATEGORY_LABELS[item.category] || item.category;
+          return `<div class="hm-tile ${cls}"><span class="hm-cat">${escapeHtml(lbl)}</span><span class="hm-val">${item.pass_rate}%</span><span class="hm-meta">${item.attempts} run${item.attempts !== 1 ? 's' : ''}${item.avg_score ? ` · ${item.avg_score}/5` : ''}</span></div>`;
+        }).join('') + `</div></div>`;
+    }
+
+    if (Array.isArray(analytics.retry_queue) && analytics.retry_queue.length) {
+      extra += `<div class="analytics-block"><h4>Spaced Repetition Retry Queue</h4><div class="retry-queue-list">` +
+        analytics.retry_queue.map(q => {
+          const badge = q.is_due ? '<span class="retry-due">DUE NOW</span>' : `<span class="retry-later">in ${q.days_until_due}d</span>`;
+          return `<div class="retry-row" onclick="toggleProgressDrawer(); startDirectInterview(${JSON.stringify(q.problem_id)})">
+            <span class="retry-title">${escapeHtml(q.title)}</span>
+            ${badge}
+          </div>`;
+        }).join('') + `</div></div>`;
+    }
+
+    body.insertAdjacentHTML('afterbegin', extra);
+  }).catch(() => {});
 }

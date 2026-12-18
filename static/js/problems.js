@@ -414,3 +414,76 @@ function removeEphemeralProblem(problemId) {
   renderProblems();
   updateProgressChip();
 }
+
+// ── CUSTOM PROBLEM IMPORT ──
+
+function openImportModal() {
+  const modal = document.getElementById('import-modal');
+  if (!modal) return;
+  modal.style.display = 'flex';
+  const status = document.getElementById('import-status');
+  if (status) status.style.display = 'none';
+}
+
+function closeImportModal() {
+  const modal = document.getElementById('import-modal');
+  if (modal) modal.style.display = 'none';
+}
+
+async function importCustomProblem() {
+  const textarea = document.getElementById('import-problem-text');
+  const btn = document.getElementById('import-submit-btn');
+  const status = document.getElementById('import-status');
+  const text = (textarea?.value || '').trim();
+  if (text.length < 20) {
+    if (status) {
+      status.style.display = 'block';
+      status.style.color = '#ef4444';
+      status.textContent = 'Please paste a full problem statement (at least 20 characters).';
+    }
+    return;
+  }
+
+  btn.disabled = true;
+  btn.textContent = 'Importing...';
+  if (status) {
+    status.style.display = 'block';
+    status.style.color = 'var(--text-muted)';
+    status.textContent = 'Parsing problem and generating starter code + test cases...';
+  }
+
+  try {
+    const res = await fetch('/api/problems/import', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ text }),
+    });
+    const data = await res.json().catch(() => ({}));
+    if (!res.ok || !data.problem) {
+      if (status) {
+        status.style.color = '#ef4444';
+        status.textContent = `❌ ${data.error || `Import failed (HTTP ${res.status})`}`;
+      }
+      return;
+    }
+
+    const prob = { ...data.problem, _ephemeral: true };
+    allProblems = mergeProblemsWithGenerated(allProblems, [prob]);
+    saveGeneratedProblemsToSession();
+    renderProblems();
+    updateProgressChip();
+    if (textarea) textarea.value = '';
+    if (status) {
+      status.style.color = '#22c55e';
+      status.innerHTML = `✅ Imported <strong>${escapeHtml(prob.title)}</strong> (${escapeHtml(prob.difficulty)})!`;
+    }
+  } catch (e) {
+    if (status) {
+      status.style.color = '#ef4444';
+      status.textContent = `❌ Connection error: ${e.message}`;
+    }
+  } finally {
+    btn.disabled = false;
+    btn.textContent = 'Import Problem';
+  }
+}

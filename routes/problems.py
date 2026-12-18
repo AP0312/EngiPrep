@@ -70,6 +70,25 @@ def generate_problem():
     })
 
 
+@bp.route('/api/problems/import', methods=['POST'])
+def import_problem():
+    """Convert pasted LeetCode / custom interview prompt text into a structured problem."""
+    data = request.get_json(silent=True) or {}
+    raw_text = (data.get('text') or '').strip()
+    if len(raw_text) < 20:
+        return jsonify({'error': 'Please paste a full problem description (at least 20 characters).'}), 400
+
+    result = problem_generator.import_custom_problem(raw_text)
+    if result and result.get('error'):
+        return jsonify({'error': result['error']}), 502
+
+    serialized = problems.serialize_full(result)
+    serialized['_ephemeral'] = True
+    serialized['function_name'] = result.get('function_name', '')
+    serialized['test_cases'] = result.get('test_cases', [])
+    return jsonify({'problem': serialized})
+
+
 @bp.route('/api/problems/categories')
 def list_categories():
     """Return available categories and topics for problem generation."""

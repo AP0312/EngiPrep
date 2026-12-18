@@ -111,12 +111,8 @@ function updateRunButtonsForLanguage() {
     runBtn.title = meta.status || '';
   }
   if (runTestsBtn) {
-    const supportedTestLangs = new Set(['python', 'javascript', 'c', 'cpp', 'java']);
-    const canRunTests = supportedTestLangs.has(currentLanguage);
-    runTestsBtn.disabled = !canRunTests;
-    runTestsBtn.title = canRunTests
-      ? `Run automated interview tests (${LANGUAGE_CONFIG[currentLanguage]?.label || currentLanguage})`
-      : 'Automated interview tests are not available for SQL (use Run instead)';
+    runTestsBtn.disabled = false;
+    runTestsBtn.title = `Run automated interview tests (${LANGUAGE_CONFIG[currentLanguage]?.label || currentLanguage})`;
   }
 }
 
@@ -476,10 +472,11 @@ async function runCode() {
 
   try {
     const stdin = document.getElementById('custom-stdin')?.value || '';
+    const lint = !!document.getElementById('lint-toggle')?.checked;
     const res = await fetch('/api/run', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ code, language: currentLanguage, stdin }),
+      body: JSON.stringify({ code, language: currentLanguage, stdin, lint }),
     });
     const data = await res.json();
 

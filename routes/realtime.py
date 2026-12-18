@@ -104,3 +104,40 @@ def create_realtime_session():
         }), resp.status_code
 
     return Response(resp.content, content_type='application/sdp')
+
+
+@bp.route('/api/voice/tts', methods=['POST'])
+def synthesize_tts():
+    """Optional natural AI TTS endpoint (OpenAI tts-1). Falls back cleanly if unconfigured."""
+    api_key, config_error = _resolve_realtime_api_key()
+    if config_error:
+        return jsonify({'error': config_error}), 400
+
+    data = request.get_json(silent=True) or {}
+    text = str(data.get('text', '')).strip()[:2000]
+    voice = str(data.get('voice', config.VOICE_NAME or 'ash')).strip()
+    if not text:
+        return jsonify({'error': 'No text provided'}), 400
+
+    try:
+        resp = http_requests.post(
+            'https://api.openai.com/v1/audio/speech',
+            headers={
+                'Authorization': f'Bearer {api_key}',
+                'Content-Type': 'application/json',
+            },
+            json={
+                'model': 'tts-1',
+                'voice': voice,
+                'input': text,
+                'response_format': 'mp3',
+            },
+            timeout=25,
+        )
+    except http_requests.RequestException as exc:
+        return jsonify({'error': f'TTS network error: {exc}'}), 502
+
+    if resp.status_code != 200:
+        return jsonify({'error': f'OpenAI TTS error ({resp.status_code}): {resp.text[:300]}'}), resp.status_code
+
+    return Response(resp.content, mimetype='audio/mpeg')

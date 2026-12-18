@@ -66,8 +66,18 @@ async function startInterview(focus, problemId) {
   btn.textContent = 'Starting...';
 
   try {
-    const body = { focus, mode: interviewMode, language: currentLanguage };
-    if (problemId) body.problem_id = problemId;
+    const roundType = document.getElementById('round-type-select')?.value || 'dsa';
+    const timedMode = !!document.getElementById('timed-mode-checkbox')?.checked;
+    const voiceLang = document.getElementById('voice-lang-select')?.value || 'en';
+    const body = {
+      focus,
+      mode: interviewMode,
+      language: currentLanguage,
+      round_type: roundType,
+      timed_minutes: timedMode ? 45 : 0,
+      voice_lang: voiceLang,
+    };
+    if (problemId && (roundType === 'dsa' || roundType === 'lld')) body.problem_id = problemId;
 
     const res = await fetch('/api/sessions', {
       method: 'POST',
@@ -130,7 +140,7 @@ async function startInterview(focus, problemId) {
 
     showView('interview');
     setTimeout(() => editor.refresh(), 100);
-    startTimer();
+    startTimer(timedMode ? 45 * 60 : 0);
 
     if (interviewMode === 'voice') {
       await startVoiceSession(focus);
@@ -329,6 +339,8 @@ async function openScorecardModal(autoEnd = false) {
     activeScorecard = data.scorecard;
     body.innerHTML = renderScorecard(data.scorecard);
     if (exportBtn) exportBtn.style.display = 'inline-flex';
+    const pdfBtn = document.getElementById('scorecard-pdf-btn');
+    if (pdfBtn) pdfBtn.style.display = 'inline-flex';
   } catch (e) {
     body.innerHTML = `<div class="tests-error">Connection error: ${escapeHtml(e.message)}</div>`;
   }
@@ -507,6 +519,8 @@ async function submitCode() {
         } else {
           updateStreamingMessage(msgEl, 'Error: AI provider returned an empty response. Check AI Provider Settings.');
         }
+        // Trigger live Time/Space complexity analyzer badge asynchronously
+        analyzeSubmittedComplexity(currentSessionId, code, currentLanguage, msgEl);
       }
     }
 
@@ -663,23 +677,104 @@ function buildReferenceContent(problem) {
   return html;
 }
 
+async function analyzeSubmittedComplexity(sessionId, code, language, beforeEl) {
+  try {
+    const res = await fetch(`/api/sessions/${sessionId}/analyze-complexity`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ code, language }),
+    });
+    if (!res.ok) return;
+    const data = await res.json().catch(() => ({}));
+    if (!data.time && !data.space) return;
+    const badge = document.createElement('div');
+    badge.className = 'complexity-badge-row';
+    badge.innerHTML = `
+      <span class="complexity-pill">Time: ${escapeHtml(data.time || 'N/A')}</span>
+      <span class="complexity-pill">Space: ${escapeHtml(data.space || 'N/A')}</span>
+      ${data.bottleneck ? `<span class="complexity-note">${escapeHtml(data.bottleneck)}</span>` : ''}`;
+    if (beforeEl && beforeEl.parentNode) {
+      beforeEl.parentNode.insertBefore(badge, beforeEl.nextSibling);
+      scrollToBottom();
+    }
+  } catch (e) {}
+}
+
+function exportScorecardPDF() {
+  if (!activeScorecard) return;
+  const bodyHtml = renderScorecard(activeScorecard);
+  const win = window.open('', '_blank', 'width=820,height=900');
+  if (!win) {
+    alert('Allow popups to export PDF report.');
+    return;
+  }
+  win.document.write(`<!DOCTYPE html><html><head><meta charset="utf-8"><title>EngiPrep Scorecard</title>
+    <style>
+      body{font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',sans-serif;padding:32px;color:#111;max-width:740px;margin:0 auto;}
+      h1{font-size:20px;margin:0 0 16px;}
+      .scorecard-hero{display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:12px;margin-bottom:16px;}
+      .scorecard-verdict{padding:5px 12px;border-radius:999px;font-weight:700;font-size:13px;background:#eef2ff;color:#3730a3;}
+      .verdict-good{background:#dcfce7;color:#166534;} .verdict-mid{background:#fef3c7;color:#92400e;} .verdict-low{background:#fee2e2;color:#991b1b;}
+      .scorecard-overall{font-size:24px;font-weight:800;margin-left:10px;}
+      .scorecard-pill{display:inline-block;padding:3px 8px;border:1px solid #ddd;border-radius:6px;font-size:11px;margin-right:6px;font-family:monospace;}
+      .scorecard-dim{margin-bottom:10px;}
+      .scorecard-dim-row{display:flex;justify-content:space-between;font-size:12px;font-weight:600;margin-bottom:3px;}
+      .scorecard-bar-track{height:7px;background:#eee;border-radius:999px;overflow:hidden;}
+      .scorecard-bar-fill{height:100%;} .bar-good{background:#16a34a;} .bar-mid{background:#d97706;} .bar-low{background:#dc2626;}
+      .scorecard-dim-comment{font-size:11px;color:#555;margin-top:2px;}
+      .scorecard-lists{display:grid;grid-template-columns:1fr 1fr;gap:12px;margin-top:16px;}
+      .scorecard-list-card{border:1px solid #ddd;border-radius:8px;padding:12px;}
+      .scorecard-list-card h4{margin:0 0 6px;font-size:12px;}
+      ul{margin:0;padding-left:16px;font-size:12px;line-height:1.5;}
+      @media print{body{padding:12px;}}
+    </style></head><body>
+    <h1>EngiPrep Interview Scorecard — ${escapeHtml(activeScorecard.problem_title || 'Coding Interview')}</h1>
+    ${bodyHtml}
+    <script>window.onload=function(){setTimeout(function(){window.print();},200);};</script>
+    </body></html>`);
+  win.document.close();
+}
+
 // ── TIMER ──
 
-function startTimer() {
-  timerSeconds = 0;
+let countdownMode = false;
+let warnedFiveMin = false;
+
+function startTimer(countdownSeconds = 0) {
+  stopTimer();
+  countdownMode = countdownSeconds > 0;
+  warnedFiveMin = false;
+  timerSeconds = countdownMode ? countdownSeconds : 0;
   updateTimerDisplay();
   timerInterval = setInterval(() => {
-    timerSeconds++;
-    updateTimerDisplay();
+    if (countdownMode) {
+      timerSeconds = Math.max(0, timerSeconds - 1);
+      updateTimerDisplay();
+      if (timerSeconds === 300 && !warnedFiveMin) {
+        warnedFiveMin = true;
+        appendMessage('assistant', 'Heads up: 5 minutes remaining in this timed round. Start wrapping up edge cases and complexity.');
+      }
+      if (timerSeconds === 0) {
+        stopTimer();
+        appendMessage('assistant', "Time's up! Click **Scorecard** or **End Interview** to get your full debrief.");
+      }
+    } else {
+      timerSeconds++;
+      updateTimerDisplay();
+    }
   }, 1000);
 }
 
 function stopTimer() {
   clearInterval(timerInterval);
+  timerInterval = null;
 }
 
 function updateTimerDisplay() {
   const mins = Math.floor(timerSeconds / 60).toString().padStart(2, '0');
   const secs = (timerSeconds % 60).toString().padStart(2, '0');
-  document.getElementById('timer-display').textContent = `${mins}:${secs}`;
+  const el = document.getElementById('timer-display');
+  if (!el) return;
+  el.textContent = `${mins}:${secs}`;
+  el.classList.toggle('timer-urgent', countdownMode && timerSeconds <= 300);
 }

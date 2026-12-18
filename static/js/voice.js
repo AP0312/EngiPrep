@@ -18,6 +18,75 @@ const VOICE_ECHO_COOLDOWN_MS = 700;
 const VOICE_REALTIME_COOLDOWN_MS = 550;
 const VOICE_ECHO_FILTER_WINDOW_MS = 4500;
 
+let activeTtsAudio = null;
+let pttSpaceHeld = false;
+
+function getSelectedVoiceLang() {
+  return document.getElementById('voice-lang-select')?.value || 'en';
+}
+
+function getSpeechRecognitionLang() {
+  const lang = getSelectedVoiceLang();
+  if (lang === 'hi') return 'hi-IN';
+  if (lang === 'hinglish') return 'en-IN';
+  return 'en-US';
+}
+
+function isPttEnabled() {
+  return !!document.getElementById('voice-ptt-toggle')?.checked;
+}
+
+function getSelectedTtsEngine() {
+  return document.getElementById('voice-tts-select')?.value || 'browser';
+}
+
+function onVoiceConfigChange() {
+  if (voiceRecognition) {
+    voiceRecognition.lang = getSpeechRecognitionLang();
+    if (isRecognitionActive && !isAssistantSpeaking && !micMuted) {
+      abortVoiceRecognition();
+      queueVoiceRecognitionRestart(200);
+    }
+  }
+}
+
+function onVoicePttToggle() {
+  if (voiceModeKind !== 'generic') return;
+  if (isPttEnabled()) {
+    abortVoiceRecognition();
+    clearPendingTranscript();
+    setVoiceStatus('listening', 'Push-to-Talk ON — hold Space to speak');
+  } else if (!micMuted && !isAssistantSpeaking) {
+    setVoiceStatus('listening', 'Listening — speak naturally...');
+    queueVoiceRecognitionRestart(150);
+  }
+}
+
+document.addEventListener('keydown', (e) => {
+  if (e.code !== 'Space' || e.repeat || voiceModeKind !== 'generic' || !isPttEnabled()) return;
+  const tag = (document.activeElement?.tagName || '').toLowerCase();
+  if (tag === 'input' || tag === 'textarea' || tag === 'select' || document.activeElement?.closest('.CodeMirror')) return;
+  e.preventDefault();
+  if (isAssistantSpeaking) interruptAssistant();
+  pttSpaceHeld = true;
+  micMuted = false;
+  updateMicButton();
+  setVoiceStatus('listening', 'Recording (release Space to send)...');
+  queueVoiceRecognitionRestart(20);
+});
+
+document.addEventListener('keyup', (e) => {
+  if (e.code !== 'Space' || !pttSpaceHeld) return;
+  pttSpaceHeld = false;
+  if (voiceModeKind !== 'generic' || !isPttEnabled()) return;
+  e.preventDefault();
+  setTimeout(() => {
+    flushPendingVoiceTurn();
+    abortVoiceRecognition();
+    setVoiceStatus('listening', 'Push-to-Talk ON — hold Space to speak');
+  }, 220);
+});
+
 function isSpeechPlaybackActive() {
   return isAssistantSpeaking || !!(window.speechSynthesis && window.speechSynthesis.speaking);
 }
@@ -93,6 +162,16 @@ function pickBestEnglishVoice() {
   const voices = synth.getVoices() || [];
   if (!voices.length) return null;
 
+  const selectedLang = getSelectedVoiceLang();
+  if (selectedLang === 'hi') {
+    const hiVoice = voices.find(v => /^hi(-|_|$)/i.test(v.lang));
+    if (hiVoice) return hiVoice;
+  }
+  if (selectedLang === 'hinglish') {
+    const inVoice = voices.find(v => /^en-IN/i.test(v.lang)) || voices.find(v => /^hi-IN/i.test(v.lang));
+    if (inVoice) return inVoice;
+  }
+
   const preferredPatterns = [
     /natural|neural/i,
     /enhanced|premium/i,
@@ -164,6 +243,10 @@ function abortVoiceRecognition() {
 function stopAssistantSpeech() {
   speechGenerationId += 1;
   isAssistantSpeaking = false;
+  if (activeTtsAudio) {
+    try { activeTtsAudio.pause(); activeTtsAudio.src = ''; } catch (e) {}
+    activeTtsAudio = null;
+  }
   if (window.speechSynthesis) {
     try { window.speechSynthesis.cancel(); } catch (e) {}
   }
@@ -313,7 +396,7 @@ async function startGenericVoiceSession() {
   const RecognitionCtor = window.SpeechRecognition || window.webkitSpeechRecognition;
   if (RecognitionCtor) {
     voiceRecognition = new RecognitionCtor();
-    voiceRecognition.lang = 'en-US';
+    voiceRecognition.lang = getSpeechRecognitionLang();
     voiceRecognition.interimResults = true;
     voiceRecognition.continuous = true;
 
@@ -366,9 +449,11 @@ async function startGenericVoiceSession() {
       updateTurnActionButton();
 
       cancelPendingSilenceTurn();
-      voiceSilenceTimer = setTimeout(() => {
-        flushPendingVoiceTurn();
-      }, VOICE_SILENCE_MS);
+      if (!isPttEnabled()) {
+        voiceSilenceTimer = setTimeout(() => {
+          flushPendingVoiceTurn();
+        }, VOICE_SILENCE_MS);
+      }
     };
 
     voiceRecognition.onerror = (event) => {
@@ -427,6 +512,7 @@ function appendVoiceTranscriptBanner(label) {
 
 function queueVoiceRecognitionRestart(delay = 350) {
   if (voiceModeKind !== 'generic' || micMuted || !voiceRecognition) return;
+  if (isPttEnabled() && !pttSpaceHeld) return;
   if (isStreaming || isSpeechPlaybackActive()) return;
   clearTimeout(voiceRecognitionRestartTimer);
   const effectiveDelay = Math.max(delay, voiceCooldownUntil - Date.now(), 0);
@@ -576,10 +662,6 @@ function speakVoiceText(text) {
 
   try { synth.cancel(); } catch (e) {}
 
-  const chunks = splitIntoSpeechChunks(speakable);
-  const selectedVoice = pickBestEnglishVoice();
-  let chunkIndex = 0;
-
   const finishSpeaking = () => {
     if (myGen !== speechGenerationId) return;
     isAssistantSpeaking = false;
@@ -587,12 +669,47 @@ function speakVoiceText(text) {
     voiceCooldownUntil = Date.now() + VOICE_ECHO_COOLDOWN_MS;
     updateTurnActionButton();
     if (!micMuted && voiceModeKind === 'generic') {
-      setVoiceStatus('processing', 'Listening soon...');
-      queueVoiceRecognitionRestart(VOICE_ECHO_COOLDOWN_MS);
+      if (isPttEnabled()) {
+        setVoiceStatus('listening', 'Push-to-Talk ON — hold Space to speak');
+      } else {
+        setVoiceStatus('processing', 'Listening soon...');
+        queueVoiceRecognitionRestart(VOICE_ECHO_COOLDOWN_MS);
+      }
     } else if (micMuted) {
       setVoiceStatus('muted', 'Muted');
     }
   };
+
+  if (getSelectedTtsEngine() === 'openai') {
+    fetch('/api/voice/tts', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ text: speakable }),
+    }).then(async (res) => {
+      if (myGen !== speechGenerationId) return;
+      if (!res.ok) throw new Error('OpenAI TTS unavailable');
+      const blob = await res.blob();
+      if (myGen !== speechGenerationId) return;
+      const url = URL.createObjectURL(blob);
+      activeTtsAudio = new Audio(url);
+      activeTtsAudio.onended = () => { URL.revokeObjectURL(url); activeTtsAudio = null; finishSpeaking(); };
+      activeTtsAudio.onerror = () => { URL.revokeObjectURL(url); activeTtsAudio = null; finishSpeaking(); };
+      await activeTtsAudio.play();
+    }).catch(() => {
+      if (myGen !== speechGenerationId) return;
+      // Seamless fallback to browser speechSynthesis
+      speakBrowserChunks(myGen, speakable, synth, finishSpeaking);
+    });
+    return;
+  }
+
+  speakBrowserChunks(myGen, speakable, synth, finishSpeaking);
+}
+
+function speakBrowserChunks(myGen, speakable, synth, finishSpeaking) {
+  const chunks = splitIntoSpeechChunks(speakable);
+  const selectedVoice = pickBestEnglishVoice();
+  let chunkIndex = 0;
 
   const speakNextChunk = () => {
     if (myGen !== speechGenerationId) return;

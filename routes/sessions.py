@@ -24,33 +24,77 @@ def list_all():
     return jsonify(sessions.list_all())
 
 
+_ROUND_MODE_PROMPTS = {
+    'dsa': 'Round Type: Data Structures & Algorithms (DSA). Focus on algorithmic correctness, optimal time/space complexity, and edge cases.',
+    'system_design': (
+        'Round Type: System Design. Do NOT focus on tiny code syntax — instead guide a realistic architecture interview: '
+        'functional & non-functional requirements, scale estimates, high-level architecture, data modeling, APIs, bottlenecks, '
+        'caching/sharding, failure modes, and tradeoffs.'
+    ),
+    'lld': (
+        'Round Type: Low-Level Design (LLD / Object-Oriented Design). Focus on clean class design, responsibilities, '
+        'interfaces, extensibility, design patterns, SOLID principles, and core method signatures.'
+    ),
+    'behavioral': (
+        'Round Type: Behavioral Interview (STAR). Ask one realistic behavioral engineering question at a time '
+        '(conflict, ownership, ambiguity, failure, impact). Probe specifically for Situation, Task, Action, and measurable Result.'
+    ),
+}
+
+
 @bp.route('/api/sessions', methods=['POST'])
 def create():
     data = request.json or {}
     focus = data.get('focus', 'general')
     mode = data.get('mode', 'text')
+    round_type = data.get('round_type', 'dsa')
+    if round_type not in _ROUND_MODE_PROMPTS:
+        round_type = 'dsa'
+    timed_minutes = int(data.get('timed_minutes') or 0)
+    voice_lang = data.get('voice_lang', 'en')
+    if voice_lang not in ('en', 'hinglish', 'hi'):
+        voice_lang = 'en'
     problem_id = data.get('problem_id')
     focus_instruction = config.FOCUS_PROMPTS.get(focus, config.FOCUS_PROMPTS['general'])
 
     problem_block = ""
     problem_title = None
-    if problem_id:
+    if problem_id and round_type in ('dsa', 'lld'):
         problem = problems.get_by_id(problem_id)
         if problem:
             problem_title = problem['title']
             problem_block = problems.build_problem_block(problem)
-    else:
+    elif round_type == 'dsa':
         problem_block = (
             f"\n\nProblem selection guidance: {focus_instruction}"
             f"\nGenerate a novel, original problem in this category. Do not reuse well-known interview questions."
         )
+    else:
+        problem_title = {
+            'system_design': 'System Design Round',
+            'lld': 'Low-Level Design Round',
+            'behavioral': 'Behavioral (STAR) Round',
+        }.get(round_type)
+
+    round_instruction = "\n\n" + _ROUND_MODE_PROMPTS[round_type]
+    if timed_minutes > 0:
+        round_instruction += f"\nThis is a timed {timed_minutes}-minute pressure round — keep pacing crisp."
+
+    voice_lang_note = ''
+    if mode == 'voice' and voice_lang == 'hinglish':
+        voice_lang_note = '\n\nLANGUAGE: Conduct the interview in natural Hinglish (mix of easy Hindi + English tech terms, written in Latin/Roman script so TTS reads clearly).'
+    elif mode == 'voice' and voice_lang == 'hi':
+        voice_lang_note = '\n\nLANGUAGE: Conduct the interview in natural, polite Hindi (keep technical terms in English where standard).'
 
     base_prompt = config.VOICE_SYSTEM_PROMPT if mode == 'voice' else config.SYSTEM_PROMPT
-    system_message = base_prompt + "\n\n" + config.SESSION_CONFIG + problem_block
+    system_message = base_prompt + round_instruction + voice_lang_note + "\n\n" + config.SESSION_CONFIG + problem_block
     session = sessions.create(focus, mode, problem_id, problem_title, system_message)
     session['language'] = data.get('language', 'python')
+    session['round_type'] = round_type
+    session['timed_minutes'] = timed_minutes
+    session['voice_lang'] = voice_lang
     sessions.save(session)
-    return jsonify({'id': session['id']})
+    return jsonify({'id': session['id'], 'round_type': round_type, 'timed_minutes': timed_minutes, 'voice_lang': voice_lang})
 
 
 @bp.route('/api/sessions/<session_id>')
@@ -72,6 +116,9 @@ def get(session_id):
         'language': session.get('language', 'python'),
         'hints_used_count': len(session.get('hints_used', {})) if isinstance(session.get('hints_used'), dict) else 0,
         'scorecard': session.get('scorecard'),
+        'round_type': session.get('round_type', 'dsa'),
+        'timed_minutes': session.get('timed_minutes', 0),
+        'voice_lang': session.get('voice_lang', 'en'),
     })
 
 
@@ -508,6 +555,112 @@ def evaluate_session(session_id):
         return jsonify({'error': ai.format_provider_error(exc)}), 502
 
 
+@bp.route('/api/sessions/<session_id>/analyze-complexity', methods=['POST'])
+def analyze_complexity(session_id):
+    """Analyze time & space complexity and main bottleneck of submitted code."""
+    session = sessions.load(session_id)
+    if not session:
+        return jsonify({'error': 'Session not found'}), 404
+    data = request.get_json(silent=True) or {}
+    code = (data.get('code') or session.get('code') or '').strip()
+    language = data.get('language') or session.get('language', 'python')
+    if not code:
+        return jsonify({'error': 'No code provided'}), 400
+
+    try:
+        client = ai.get_client()
+        model = ai.get_model()
+    except ValueError as exc:
+        return jsonify({'error': str(exc)}), 400
+
+    prompt = (
+        f'Analyze this {language} code and return ONLY valid JSON:\n'
+        '{"time": "O(...)", "space": "O(...)", "bottleneck": "one crisp sentence naming the main cost or confirming optimality"}\n\n'
+        f'```{language}\n{code[:3000]}\n```'
+    )
+    try:
+        resp = ai.create_chat_completion(
+            client,
+            messages=[
+                {'role': 'system', 'content': 'You are a concise algorithm complexity analyzer. Return JSON only.'},
+                {'role': 'user', 'content': prompt},
+            ],
+            model=model,
+            temperature=0.1,
+            max_tokens=200,
+            response_format={'type': 'json_object'},
+        )
+        raw = getattr(resp.choices[0].message, 'content', None) if getattr(resp, 'choices', None) else ''
+        parsed = ai.extract_json_object(raw)
+        return jsonify({
+            'time': str(parsed.get('time', 'N/A')).strip() or 'N/A',
+            'space': str(parsed.get('space', 'N/A')).strip() or 'N/A',
+            'bottleneck': str(parsed.get('bottleneck', '')).strip(),
+        })
+    except Exception as exc:
+        return jsonify({'error': ai.format_provider_error(exc)}), 502
+
+
+@bp.route('/api/sessions/<session_id>/dry-run', methods=['POST'])
+def dry_run_trace(session_id):
+    """Generate a step-by-step dry-run trace table and optional Mermaid flowchart."""
+    session = sessions.load(session_id)
+    if not session:
+        return jsonify({'error': 'Session not found'}), 404
+    data = request.get_json(silent=True) or {}
+    code = (data.get('code') or session.get('code') or '').strip()
+    language = data.get('language') or session.get('language', 'python')
+    sample_input = (data.get('sample_input') or '').strip()
+
+    try:
+        client = ai.get_client()
+        model = ai.get_model()
+    except ValueError as exc:
+        return jsonify({'error': str(exc)}), 400
+
+    problem = problems.get_by_id(session.get('problem_id'))
+    problem_ctx = problems.build_study_context(problem) if problem else ''
+
+    prompt = (
+        'Create a clear whiteboard dry-run trace for this coding problem/solution. '
+        'Output ONLY valid JSON:\n'
+        '{\n'
+        '  "title": "Short trace title",\n'
+        '  "sample_input": "input traced",\n'
+        '  "steps": [{"step": 1, "state": "key variables/state", "action": "what happens"}],\n'
+        '  "output": "final output",\n'
+        '  "mermaid": "flowchart TD\\n  A[Start] --> B[End]"\n'
+        '}\n\n'
+        + (f'Problem:\n{problem_ctx[:1500]}\n\n' if problem_ctx else '')
+        + (f'Sample Input: {sample_input}\n\n' if sample_input else '')
+        + (f'Code ({language}):\n```{language}\n{code[:2500]}\n```' if code else 'No code yet — trace the recommended approach on a tiny example.')
+    )
+    try:
+        resp = ai.create_chat_completion(
+            client,
+            messages=[
+                {'role': 'system', 'content': 'You produce crisp whiteboard dry-run traces and simple valid Mermaid flowcharts in JSON only.'},
+                {'role': 'user', 'content': prompt},
+            ],
+            model=model,
+            temperature=0.25,
+            max_tokens=900,
+            response_format={'type': 'json_object'},
+        )
+        raw = getattr(resp.choices[0].message, 'content', None) if getattr(resp, 'choices', None) else ''
+        parsed = ai.extract_json_object(raw)
+        steps = parsed.get('steps') if isinstance(parsed.get('steps'), list) else []
+        return jsonify({
+            'title': str(parsed.get('title', 'Dry-Run Trace')).strip(),
+            'sample_input': str(parsed.get('sample_input', sample_input)).strip(),
+            'steps': steps[:12],
+            'output': str(parsed.get('output', '')).strip(),
+            'mermaid': str(parsed.get('mermaid', '')).strip(),
+        })
+    except Exception as exc:
+        return jsonify({'error': ai.format_provider_error(exc)}), 502
+
+
 @bp.route('/api/sessions/<session_id>', methods=['DELETE'])
 def delete_session(session_id):
     sessions.delete(session_id)
@@ -613,13 +766,18 @@ def _resolve_test_spec(session, client, allow_ai_generation=True, model=None):
 
 def _run_tests_for_session(session, user_code, client, language='python', allow_ai_generation=True, model=None):
     if language == 'sql':
-        return {
-            'test_type': 'language-limited',
-            'display_name': language,
-            'success': False,
-            'results': [],
-            'error': 'Automated interview tests support Python, JavaScript, C, C++, and Java. Use Run for SQL queries.',
-        }
+        test_type, display_name, test_cases = _resolve_test_spec(
+            session, client, allow_ai_generation=allow_ai_generation, model=model
+        )
+        if not test_cases:
+            return {
+                'test_type': 'sql',
+                'display_name': 'SQL',
+                'success': False,
+                'results': [],
+                'error': 'No SQL test cases available yet. Use Run with your CREATE/INSERT/SELECT statements.',
+            }
+        return multilang_tester.run_sql_tests(user_code, display_name or 'query', test_cases)
 
     if language in ('javascript', 'c', 'cpp', 'java'):
         test_type, display_name, test_cases = _resolve_test_spec(
@@ -671,3 +829,128 @@ def _run_tests_for_session(session, user_code, client, language='python', allow_
         'results': run_result['results'],
         'error': run_result['error'],
     }
+
+
+@bp.route('/api/analytics', methods=['GET'])
+def get_analytics():
+    """Compute streak, average interview time, weak-topic heatmap, and spaced-repetition retry queue."""
+    from collections import defaultdict
+    from datetime import timedelta
+
+    all_sessions_meta = sessions.list_all()
+    all_problems = problems.load_all()
+    problem_by_id = {str(p['id']): p for p in all_problems if 'id' in p}
+
+    total_sessions = len(all_sessions_meta)
+    total_duration_min = 0.0
+    timed_count = 0
+    active_days = set()
+
+    cat_stats = defaultdict(lambda: {'attempts': 0, 'passes': 0, 'score_sum': 0.0, 'scored': 0})
+    problem_latest = {}
+
+    pass_ratings = {'strong hire', 'hire', 'lean hire'}
+    weak_ratings = {'mixed', 'lean no hire', 'no hire'}
+
+    now = datetime.now()
+
+    for meta in all_sessions_meta:
+        full = sessions.load(meta['id'])
+        if not full:
+            continue
+        started_str = full.get('started_at')
+        ended_str = full.get('ended_at')
+        started_dt = None
+        if started_str:
+            try:
+                started_dt = datetime.fromisoformat(started_str)
+                active_days.add(started_dt.date())
+            except ValueError:
+                pass
+        if started_dt and ended_str:
+            try:
+                ended_dt = datetime.fromisoformat(ended_str)
+                mins = (ended_dt - started_dt).total_seconds() / 60.0
+                if 0.2 <= mins <= 180:
+                    total_duration_min += mins
+                    timed_count += 1
+            except ValueError:
+                pass
+
+        pid = full.get('problem_id')
+        prob = problem_by_id.get(str(pid)) if pid is not None else None
+        cat = (prob.get('category') if prob else full.get('focus')) or 'general'
+        rating = (full.get('rating') or '').strip()
+        sc = full.get('scorecard') if isinstance(full.get('scorecard'), dict) else None
+
+        cat_stats[cat]['attempts'] += 1
+        if rating.lower() in pass_ratings:
+            cat_stats[cat]['passes'] += 1
+        if sc and isinstance(sc.get('overall_score'), (int, float)):
+            cat_stats[cat]['score_sum'] += float(sc['overall_score'])
+            cat_stats[cat]['scored'] += 1
+
+        if pid is not None and str(pid) not in problem_latest:
+            problem_latest[str(pid)] = {
+                'problem_id': pid,
+                'title': (prob.get('title') if prob else full.get('problem_title')) or f'Problem {pid}',
+                'category': cat,
+                'rating': rating or 'Attempted',
+                'last_dt': started_dt,
+            }
+
+    # Streak calculation (consecutive days ending today or yesterday)
+    streak = 0
+    if active_days:
+        cursor = now.date()
+        if cursor not in active_days and (cursor - timedelta(days=1)) in active_days:
+            cursor = cursor - timedelta(days=1)
+        while cursor in active_days:
+            streak += 1
+            cursor = cursor - timedelta(days=1)
+
+    heatmap = []
+    for cat, st in cat_stats.items():
+        avg_score = round(st['score_sum'] / st['scored'], 1) if st['scored'] else None
+        pass_rate = round((st['passes'] / st['attempts']) * 100) if st['attempts'] else 0
+        heatmap.append({
+            'category': cat,
+            'attempts': st['attempts'],
+            'pass_rate': pass_rate,
+            'avg_score': avg_score,
+        })
+    heatmap.sort(key=lambda x: (x['pass_rate'], -x['attempts']))
+
+    # Spaced repetition queue: weak/unrated -> 3 days; lean hire -> 7 days; strong/hire -> 14 days
+    retry_queue = []
+    for info in problem_latest.values():
+        last_dt = info['last_dt']
+        if not last_dt:
+            continue
+        r_low = info['rating'].lower()
+        if r_low in weak_ratings or r_low == 'attempted':
+            interval_days = 3
+        elif r_low == 'lean hire':
+            interval_days = 7
+        else:
+            interval_days = 14
+        due_dt = last_dt + timedelta(days=interval_days)
+        days_until = (due_dt.date() - now.date()).days
+        retry_queue.append({
+            'problem_id': info['problem_id'],
+            'title': info['title'],
+            'category': info['category'],
+            'rating': info['rating'],
+            'interval_days': interval_days,
+            'days_until_due': days_until,
+            'is_due': days_until <= 0,
+        })
+    retry_queue.sort(key=lambda x: (not x['is_due'], x['days_until_due']))
+
+    return jsonify({
+        'total_sessions': total_sessions,
+        'streak_days': streak,
+        'avg_duration_min': round(total_duration_min / timed_count, 1) if timed_count else 0,
+        'heatmap': heatmap,
+        'retry_queue': retry_queue[:12],
+    })

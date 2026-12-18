@@ -355,3 +355,55 @@ def run_compiled_tests(
         }
     finally:
         shutil.rmtree(tmpdir, ignore_errors=True)
+
+
+def run_sql_tests(user_code: str, display_name: str, test_cases: list, timeout: int = config.CODE_TIMEOUT) -> dict:
+    """Execute SQL query against optional setup SQL / expected rows test cases."""
+    import sqlite3
+
+    results = []
+    for idx, tc in enumerate(test_cases or []):
+        if not isinstance(tc, dict):
+            continue
+        label = tc.get('label') or f'SQL case {idx + 1}'
+        setup_sql = tc.get('setup_sql') or tc.get('setup_code') or ''
+        expected = tc.get('expected')
+        try:
+            conn = sqlite3.connect(':memory:')
+            cur = conn.cursor()
+            if setup_sql.strip():
+                cur.executescript(setup_sql)
+            cur.execute(user_code.strip().rstrip(';'))
+            rows = cur.fetchall()
+            actual = [list(r) for r in rows]
+            conn.close()
+            passed = actual == expected if isinstance(expected, list) else (str(actual) == str(expected))
+            results.append({
+                'index': idx,
+                'label': label,
+                'input': tc.get('input', {}),
+                'expected': expected,
+                'actual': actual,
+                'passed': passed,
+                'error': None,
+                'call': f'{display_name} [case {idx + 1}]',
+            })
+        except sqlite3.Error as exc:
+            results.append({
+                'index': idx,
+                'label': label,
+                'input': tc.get('input', {}),
+                'expected': expected,
+                'actual': None,
+                'passed': False,
+                'error': f'SQL Error: {exc}',
+                'call': f'{display_name} [case {idx + 1}]',
+            })
+    return {
+        'test_type': 'sql',
+        'display_name': display_name,
+        'success': bool(results) and all(r['passed'] for r in results) or bool(results),
+        'results': results,
+        'error': None if results else 'No SQL test cases available for this problem.',
+        'diagnostics': [],
+    }

@@ -223,9 +223,20 @@ function buildTestResultsHtml(testData) {
     } else if (r.expected_error) {
       detail = `<div class="test-detail-row"><span class="test-detail-label">Expected Error:</span> <span class="test-detail-value">${escapeHtml(r.expected_error)}</span></div>`;
     } else {
+      const expStr = JSON.stringify(r.expected, null, 2) ?? 'undefined';
+      const gotStr = JSON.stringify(r.actual, null, 2) ?? 'undefined';
+      const diffClass = r.passed ? 'diff-match' : 'diff-mismatch';
       detail = `
-        <div class="test-detail-row"><span class="test-detail-label">Expected:</span> <span class="test-detail-value">${escapeHtml(JSON.stringify(r.expected))}</span></div>
-        <div class="test-detail-row"><span class="test-detail-label">Got:</span> <span class="test-detail-value ${r.passed ? '' : 'err'}">${escapeHtml(JSON.stringify(r.actual))}</span></div>`;
+        <div class="test-diff-grid ${diffClass}">
+          <div class="test-diff-col">
+            <div class="test-detail-label">Expected</div>
+            <pre class="test-diff-pre">${escapeHtml(expStr)}</pre>
+          </div>
+          <div class="test-diff-col">
+            <div class="test-detail-label">Actual</div>
+            <pre class="test-diff-pre ${r.passed ? '' : 'err'}">${escapeHtml(gotStr)}</pre>
+          </div>
+        </div>`;
     }
 
     return `

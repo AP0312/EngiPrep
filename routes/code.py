@@ -159,6 +159,7 @@ def run_code():
     user_code = data.get('code', '')
     language = data.get('language', 'python')
     stdin = data.get('stdin', '')
+    lint = bool(data.get('lint', False))
 
     if not user_code.strip():
         return jsonify({'error': 'No code provided'}), 400
@@ -171,7 +172,7 @@ def run_code():
             'status': 'unsupported_language',
         })
 
-    result = judge.dispatch(user_code, language, stdin=stdin, timeout=config.CODE_TIMEOUT)
+    result = judge.dispatch(user_code, language, stdin=stdin, timeout=config.CODE_TIMEOUT, lint=lint)
     return jsonify({
         'stdout': result['stdout'],
         'stderr': result['stderr'],

@@ -444,6 +444,28 @@
               </svg>
               Generate New Problems
             </button>
+            <button class="sidebar-btn" onclick="openImportModal()" title="Import custom problem">
+              <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"
+                stroke-linecap="round" stroke-linejoin="round">
+                <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4" />
+                <polyline points="17 8 12 3 7 8" />
+                <line x1="12" y1="3" x2="12" y2="15" />
+              </svg>
+              Import Custom Problem
+            </button>
+            <div class="sidebar-round-config">
+              <label class="sidebar-mini-label" for="round-type-select">Interview Round</label>
+              <select id="round-type-select" class="sidebar-mini-select">
+                <option value="dsa">DSA Round</option>
+                <option value="system_design">System Design</option>
+                <option value="lld">Low-Level Design (LLD)</option>
+                <option value="behavioral">Behavioral (STAR)</option>
+              </select>
+              <label class="sidebar-mini-check">
+                <input type="checkbox" id="timed-mode-checkbox">
+                <span>45-min Timed Pressure Mode</span>
+              </label>
+            </div>
             <button class="sidebar-btn" onclick="openSettingsModal()" title="AI Provider Settings">
               <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"
                 stroke-linecap="round" stroke-linejoin="round">
@@ -636,6 +658,21 @@
     </div>
   </div>
 
+  <!-- IMPORT CUSTOM PROBLEM MODAL -->
+  <div id="import-modal" class="modal" style="display:none">
+    <div class="modal-content" style="max-width:520px">
+      <h2>📥 Import Custom Problem</h2>
+      <p style="color:var(--text-muted);margin-bottom:12px;font-size:13px">Paste any LeetCode or interview question below — AI will generate starter code, examples, constraints, test cases, and hints.</p>
+      <textarea id="import-problem-text" rows="8" placeholder="Paste problem statement here..."
+        style="width:100%;padding:10px;border-radius:8px;border:1px solid var(--border);background:var(--bg-secondary);color:var(--text-primary);font-size:13px;box-sizing:border-box;resize:vertical"></textarea>
+      <div id="import-status" style="display:none;margin-top:8px;padding:8px 10px;border-radius:8px;font-size:12px;background:var(--bg-secondary)"></div>
+      <div style="display:flex;gap:8px;justify-content:flex-end;margin-top:12px">
+        <button class="btn btn-secondary btn-sm" onclick="closeImportModal()">Cancel</button>
+        <button class="btn btn-primary btn-sm" id="import-submit-btn" onclick="importCustomProblem()">Import Problem</button>
+      </div>
+    </div>
+  </div>
+
   <!-- API KEY MODAL -->
   <div id="key-modal" class="modal" style="display:none">
     <div class="modal-content">
@@ -691,6 +728,21 @@
 
         <!-- Voice mode controls -->
         <div class="voice-controls" id="voice-controls" style="display:none">
+          <div class="voice-options-row">
+            <select id="voice-lang-select" class="voice-mini-select" onchange="onVoiceConfigChange()" title="Interview language">
+              <option value="en">English</option>
+              <option value="hinglish">Hinglish</option>
+              <option value="hi">Hindi</option>
+            </select>
+            <select id="voice-tts-select" class="voice-mini-select" onchange="onVoiceConfigChange()" title="Voice engine">
+              <option value="browser">Browser TTS</option>
+              <option value="openai">OpenAI TTS</option>
+            </select>
+            <label class="voice-ptt-label" title="Hold Spacebar to speak, release to send">
+              <input type="checkbox" id="voice-ptt-toggle" onchange="onVoicePttToggle()">
+              <span>Push-to-Talk (Space)</span>
+            </label>
+          </div>
           <div class="voice-status" id="voice-status">Connecting...</div>
           <div class="voice-live-transcript" id="voice-live-transcript" style="display:none"></div>
           <div class="voice-buttons">
@@ -750,6 +802,10 @@
             <option value="sql">SQL</option>
           </select>
           <div class="editor-actions-bar">
+            <label class="editor-lint-toggle" title="Show optional Python style &amp; unused variable warnings">
+              <input type="checkbox" id="lint-toggle">
+              <span>Lint</span>
+            </label>
             <button class="btn btn-ghost btn-sm" onclick="clearEditor()">Clear</button>
             <button class="btn btn-secondary btn-sm" id="run-btn" onclick="runCode()">
               <svg width="12" height="12" viewBox="0 0 24 24" fill="currentColor">
@@ -818,6 +874,7 @@
           <button type="button" class="hint-step-btn" data-hint-level="1" onclick="requestProgressiveHint(1)">Hint 1 · Nudge</button>
           <button type="button" class="hint-step-btn" data-hint-level="2" onclick="requestProgressiveHint(2)" disabled>Hint 2 · Pattern</button>
           <button type="button" class="hint-step-btn" data-hint-level="3" onclick="requestProgressiveHint(3)" disabled>Hint 3 · Outline</button>
+          <button type="button" class="hint-step-btn dry-run-btn" id="dry-run-btn" onclick="requestDryRunTrace()" title="Generate whiteboard dry-run trace">Dry-Run</button>
         </div>
         <div class="interview-tutor-messages" id="interview-tutor-messages">
           <div class="study-chat-placeholder">Ask for hints, concept explanations, or complexity guidance. The tutor
@@ -860,7 +917,8 @@
         <div class="scorecard-loading">Evaluating your interview...</div>
       </div>
       <div class="settings-modal-footer">
-        <button class="btn btn-secondary btn-sm" id="scorecard-export-btn" onclick="exportScorecardMarkdown()" style="display:none">Export Markdown</button>
+        <button class="btn btn-secondary btn-sm" id="scorecard-export-btn" onclick="exportScorecardMarkdown()" style="display:none">Export MD</button>
+        <button class="btn btn-secondary btn-sm" id="scorecard-pdf-btn" onclick="exportScorecardPDF()" style="display:none">Export PDF</button>
         <button class="btn btn-secondary btn-sm" onclick="closeScorecardModal()">Keep Reviewing</button>
         <button class="btn btn-primary btn-sm" onclick="finishAndExitInterview()">Finish &amp; Exit</button>
       </div>

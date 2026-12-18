@@ -83,7 +83,7 @@ def check_language_availability(language: str) -> dict:
     return result
 
 
-def dispatch(code: str, language: str, stdin: str = '', timeout: int = config.CODE_TIMEOUT) -> dict:
+def dispatch(code: str, language: str, stdin: str = '', timeout: int = config.CODE_TIMEOUT, lint: bool = False) -> dict:
     """
     Execute code in the given language.
 
@@ -127,6 +127,11 @@ def dispatch(code: str, language: str, stdin: str = '', timeout: int = config.CO
     status = result.get('status', 'runtime_error')
     if status == 'runtime_error' and diagnostics.is_syntax_error(language, stderr):
         status = 'compilation_error'
+
+    if lint and language == 'python' and status != 'compilation_error':
+        lint_diags = diagnostics.lint_python_code(code)
+        if lint_diags:
+            parsed_diagnostics = list(parsed_diagnostics) + lint_diags
 
     return {
         'status': status,

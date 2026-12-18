@@ -426,3 +426,76 @@ async function requestProgressiveHint(level) {
     updateHintLadderUI();
   }
 }
+
+// ── AI WHITEBOARD / DRY-RUN TRACE ──
+
+async function requestDryRunTrace() {
+  if (!currentSessionId) {
+    alert('Start an interview first to generate a dry-run trace.');
+    return;
+  }
+  if (!tutorSidebarOpen) setTutorSidebar(true);
+
+  const btn = document.getElementById('dry-run-btn');
+  if (btn) {
+    btn.disabled = true;
+    btn.textContent = '...';
+  }
+
+  const container = document.getElementById('interview-tutor-messages');
+  const placeholder = container?.querySelector('.study-chat-placeholder');
+  if (placeholder) placeholder.remove();
+
+  const msgEl = document.createElement('div');
+  msgEl.className = 'message assistant hint-message';
+  msgEl.innerHTML = `<div class="message-label">Whiteboard Dry-Run</div><div class="message-bubble"><div class="typing-indicator"><div class="typing-dot"></div><div class="typing-dot"></div><div class="typing-dot"></div></div></div>`;
+  container.appendChild(msgEl);
+  container.scrollTop = container.scrollHeight;
+
+  try {
+    const sampleInput = document.getElementById('custom-stdin')?.value?.trim() || '';
+    const res = await fetch(`/api/sessions/${currentSessionId}/dry-run`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        code: typeof editor !== 'undefined' && editor ? editor.getValue() : '',
+        language: currentLanguage,
+        sample_input: sampleInput,
+      }),
+    });
+    const data = await res.json().catch(() => ({}));
+    if (!res.ok || data.error) {
+      msgEl.querySelector('.message-bubble').innerHTML = `Error: ${escapeHtml(data.error || `Server error ${res.status}`)}`;
+      return;
+    }
+
+    const rows = (data.steps || []).map(s => `
+      <tr>
+        <td>${escapeHtml(s.step)}</td>
+        <td><code>${escapeHtml(s.state || '')}</code></td>
+        <td>${escapeHtml(s.action || '')}</td>
+      </tr>`).join('');
+
+    const tableHtml = rows
+      ? `<table class="dry-run-table"><thead><tr><th>#</th><th>State</th><th>Action</th></tr></thead><tbody>${rows}</tbody></table>`
+      : '';
+    const mermaidHtml = data.mermaid
+      ? `<details class="dry-run-mermaid"><summary>Flowchart (Mermaid)</summary><pre>${escapeHtml(data.mermaid)}</pre></details>`
+      : '';
+
+    msgEl.querySelector('.message-bubble').innerHTML = `
+      <div class="dry-run-title">${escapeHtml(data.title || 'Dry-Run Trace')}</div>
+      ${data.sample_input ? `<div class="dry-run-meta">Input: <code>${escapeHtml(data.sample_input)}</code></div>` : ''}
+      ${tableHtml}
+      ${data.output ? `<div class="dry-run-meta">Output: <code>${escapeHtml(data.output)}</code></div>` : ''}
+      ${mermaidHtml}`;
+    container.scrollTop = container.scrollHeight;
+  } catch (e) {
+    msgEl.querySelector('.message-bubble').innerHTML = `Connection error: ${escapeHtml(e.message)}`;
+  } finally {
+    if (btn) {
+      btn.disabled = false;
+      btn.textContent = 'Dry-Run';
+    }
+  }
+}

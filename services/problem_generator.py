@@ -556,3 +556,41 @@ def _slugify(text):
     text = re.sub(r'[\s_]+', '-', text)
     text = re.sub(r'-+', '-', text)
     return text[:50].strip('-')
+
+
+def import_custom_problem(raw_text: str):
+    """Parse any pasted interview/LeetCode problem text into a structured ephemeral problem."""
+    import time
+
+    prompt = (
+        'Convert the following pasted coding interview problem into structured JSON matching this exact schema:\n'
+        '{\n'
+        '  "title": "Short Problem Title",\n'
+        '  "category": "arrays|strings|linked lists|trees|graphs|dynamic programming|search|backtracking|stateful|streaming|fullstack|cybersecurity",\n'
+        '  "difficulty": "Easy|Medium|Hard",\n'
+        '  "summary": "One-line summary",\n'
+        '  "description": "Clean full problem description",\n'
+        '  "scenario": "Brief practical context",\n'
+        '  "constraints": ["constraint 1"],\n'
+        '  "examples": [{"input": "fn(args)", "output": "expected"}],\n'
+        '  "starter_code": "def fn(params):\\n    pass",\n'
+        '  "function_name": "fn",\n'
+        '  "key_skills": ["skill1"],\n'
+        '  "follow_ups": ["follow-up 1"],\n'
+        '  "test_cases": [{"label": "case 1", "input": {"param": "val"}, "expected": "val"}],\n'
+        '  "explanation": "Optimal approach overview",\n'
+        '  "references": ["Topic to review"]\n'
+        '}\n\n'
+        'Return ONLY valid JSON (no markdown).\n\n'
+        f'Pasted Problem:\n{raw_text[:6000]}'
+    )
+    try:
+        client = ai.get_client()
+        problem_data = _generate_problem_payload(client, prompt, 'arrays', 'Medium', 'imported problem')
+    except Exception as e:
+        return {'error': f'Import failed: {ai.format_provider_error(e)}'}
+
+    problem_data['id'] = -int(time.time() * 1000) % 1000000
+    problem_data['test_type'] = 'function'
+    problem_data['_ephemeral'] = True
+    return problem_data

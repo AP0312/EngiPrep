@@ -284,3 +284,118 @@ def is_syntax_error(language: str, stderr: str) -> bool:
     if language == 'javascript':
         return bool(re.search(r'^SyntaxError:', stderr, re.MULTILINE))
     return False
+
+
+def lint_python_code(code: str) -> List[dict]:
+    """Lightweight AST + token linter for optional Python warning diagnostics.
+
+    Flags:
+      - trailing semicolons (;)
+      - unused imports
+      - unused local variables inside functions
+      - bare except: clauses
+    """
+    import ast
+    import io
+    import tokenize
+
+    if not code or not code.strip():
+        return []
+
+    diags: List[dict] = []
+
+    # 1. Trailing semicolons (using tokenize so strings/comments are ignored)
+    try:
+        tokens = list(tokenize.generate_tokens(io.StringIO(code).readline))
+        for idx, tok in enumerate(tokens):
+            if tok.type == tokenize.OP and tok.string == ';':
+                # Look ahead to next meaningful token
+                nxt_idx = idx + 1
+                while nxt_idx < len(tokens) and tokens[nxt_idx].type in (tokenize.NL, tokenize.COMMENT):
+                    nxt_idx += 1
+                if nxt_idx >= len(tokens) or tokens[nxt_idx].type in (tokenize.NEWLINE, tokenize.ENDMARKER):
+                    diags.append(_make_diag(
+                        code,
+                        tok.start[0],
+                        'Unnecessary trailing semicolon in Python (style warning)',
+                        'warning',
+                        tok.start[1] + 1,
+                        tok.end[1] + 1,
+                    ))
+    except (tokenize.TokenError, IndentationError):
+        pass
+
+    # 2. AST checks
+    try:
+        tree = ast.parse(code)
+    except SyntaxError:
+        return _dedupe(diags)
+
+    # Track bare except:
+    for node in ast.walk(tree):
+        if isinstance(node, ast.ExceptHandler) and node.type is None:
+            diags.append(_make_diag(
+                code,
+                node.lineno,
+                'Bare except: catches system-exiting exceptions; prefer `except Exception:`',
+                'warning',
+                node.col_offset + 1,
+            ))
+
+    # Track unused top-level imports
+    imported = {}
+    for node in tree.body:
+        if isinstance(node, ast.Import):
+            for alias in node.names:
+                name = alias.asname or alias.name.split('.')[0]
+                if not name.startswith('_'):
+                    imported[name] = (node.lineno, node.col_offset + 1)
+        elif isinstance(node, ast.ImportFrom):
+            if node.module == '__future__':
+                continue
+            for alias in node.names:
+                if alias.name == '*':
+                    continue
+                name = alias.asname or alias.name
+                if not name.startswith('_'):
+                    imported[name] = (node.lineno, node.col_offset + 1)
+
+    loaded_names = set()
+    for node in ast.walk(tree):
+        if isinstance(node, ast.Name) and isinstance(node.ctx, ast.Load):
+            loaded_names.add(node.id)
+
+    for name, (lineno, col) in imported.items():
+        if name not in loaded_names:
+            diags.append(_make_diag(
+                code,
+                lineno,
+                f"Unused import '{name}'",
+                'warning',
+                col,
+            ))
+
+    # Track unused local variables inside functions
+    for node in ast.walk(tree):
+        if not isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)):
+            continue
+        assigned = {}
+        func_loaded = set()
+        for child in ast.walk(node):
+            if isinstance(child, ast.Name):
+                if isinstance(child.ctx, ast.Load):
+                    func_loaded.add(child.id)
+                elif isinstance(child.ctx, ast.Store) and not child.id.startswith('_'):
+                    assigned.setdefault(child.id, (child.lineno, child.col_offset + 1))
+        for var_name, (lineno, col) in assigned.items():
+            if var_name not in func_loaded:
+                diags.append(_make_diag(
+                    code,
+                    lineno,
+                    f"Local variable '{var_name}' is assigned but never used",
+                    'warning',
+                    col,
+                ))
+
+    diags.sort(key=lambda d: (d.get('line', 0), d.get('column') or 0))
+    return _dedupe(diags)
