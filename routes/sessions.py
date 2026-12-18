@@ -12,10 +12,10 @@ bp = Blueprint('sessions', __name__)
 
 @bp.route('/api/check-key')
 def check_key():
-    # Check if user has configured an API key (via header or server .env)
+    # Check if the active provider either needs no key or has one configured
     header_key = request.headers.get('X-AI-API-Key', '').strip()
-    env_key = os.environ.get('OPENAI_API_KEY', '').strip()
-    has_key = bool(header_key) or bool(env_key)
+    header_base_url = request.headers.get('X-AI-Base-URL', '').strip()
+    has_key = ai.has_configured_key(header_key=header_key, header_base_url=header_base_url)
     return jsonify({'has_key': has_key})
 
 
@@ -74,13 +74,17 @@ def get(session_id):
 
 @bp.route('/api/sessions/<session_id>/chat', methods=['POST'])
 def chat(session_id):
-    client = ai.get_client()
+    try:
+        client = ai.get_client()
+        model = ai.get_model()
+    except ValueError as exc:
+        return jsonify({'error': str(exc)}), 400
 
     session = sessions.load(session_id)
     if not session:
         return jsonify({'error': 'Session not found'}), 404
 
-    data = request.json
+    data = request.json or {}
     user_message = data.get('message', '')
     code = data.get('code', '')
     language = data.get('language', session.get('language', 'python'))
@@ -128,9 +132,13 @@ def chat(session_id):
                 max_messages=config.CHAT_HISTORY_MAX_MESSAGES,
                 max_chars=config.CHAT_HISTORY_MAX_CHARS,
             )
-            for text in ai.stream_chat(client, context_messages, max_tokens=config.CHAT_MAX_TOKENS):
+            for text in ai.stream_chat(client, context_messages, max_tokens=config.CHAT_MAX_TOKENS, model=model):
                 full_response += text
                 yield f"data: {json.dumps({'content': text})}\n\n"
+
+            if not full_response.strip():
+                yield f"data: {json.dumps({'error': 'AI provider returned an empty response. Please try again or check your model settings.'})}\n\n"
+                return
 
             session['messages'].append({'role': 'assistant', 'content': full_response})
 
@@ -153,7 +161,7 @@ def chat(session_id):
             yield f"data: {json.dumps({'done': True})}\n\n"
 
         except Exception as e:
-            yield f"data: {json.dumps({'error': str(e)})}\n\n"
+            yield f"data: {json.dumps({'error': ai.format_provider_error(e)})}\n\n"
 
     return Response(
         stream_with_context(generate()),
@@ -164,7 +172,11 @@ def chat(session_id):
 
 @bp.route('/api/sessions/<session_id>/start', methods=['POST'])
 def start_interview(session_id):
-    client = ai.get_client()
+    try:
+        client = ai.get_client()
+        model = ai.get_model()
+    except ValueError as exc:
+        return jsonify({'error': str(exc)}), 400
 
     session = sessions.load(session_id)
     if not session:
@@ -172,7 +184,6 @@ def start_interview(session_id):
 
     intro = "Hi, I'm ready for the interview. Let's get started."
     session['messages'].append({'role': 'user', 'content': intro})
-    sessions.save(session)
 
     def generate():
         try:
@@ -182,16 +193,20 @@ def start_interview(session_id):
                 max_messages=config.CHAT_HISTORY_MAX_MESSAGES,
                 max_chars=config.CHAT_HISTORY_MAX_CHARS,
             )
-            for text in ai.stream_chat(client, context_messages, max_tokens=config.START_MAX_TOKENS):
+            for text in ai.stream_chat(client, context_messages, max_tokens=config.START_MAX_TOKENS, model=model):
                 full_response += text
                 yield f"data: {json.dumps({'content': text})}\n\n"
+
+            if not full_response.strip():
+                yield f"data: {json.dumps({'error': 'AI provider returned an empty response. Please try again or check your model settings.'})}\n\n"
+                return
 
             session['messages'].append({'role': 'assistant', 'content': full_response})
             sessions.save(session)
             yield f"data: {json.dumps({'done': True})}\n\n"
 
         except Exception as e:
-            yield f"data: {json.dumps({'error': str(e)})}\n\n"
+            yield f"data: {json.dumps({'error': ai.format_provider_error(e)})}\n\n"
 
     return Response(
         stream_with_context(generate()),
@@ -216,13 +231,18 @@ def run_tests(session_id):
     session['language'] = language
     sessions.save(session)
 
-    client = ai.get_client()
+    try:
+        client = ai.get_client()
+        model = ai.get_model()
+    except ValueError as exc:
+        return jsonify({'error': str(exc)}), 400
     test_results = _run_tests_for_session(
         session,
         user_code,
         client,
         language,
         allow_ai_generation=True,
+        model=model,
     )
     if not test_results:
         return jsonify({'error': 'Could not auto-generate test cases. Make sure the interviewer has presented a problem first.'}), 400
@@ -329,7 +349,7 @@ def _store_generated_tests(session, function_name, test_cases):
     sessions.save(session)
 
 
-def _run_tests_for_session(session, user_code, client, language='python', allow_ai_generation=True):
+def _run_tests_for_session(session, user_code, client, language='python', allow_ai_generation=True, model=None):
     if language != 'python':
         return {
             'test_type': 'language-limited',
@@ -367,7 +387,7 @@ def _run_tests_for_session(session, user_code, client, language='python', allow_
         max_messages=config.CHAT_HISTORY_MAX_MESSAGES,
         max_chars=config.CHAT_HISTORY_MAX_CHARS,
     )
-    fn_name, test_cases = ai.generate_test_cases(client, context_messages)
+    fn_name, test_cases = ai.generate_test_cases(client, context_messages, model=model)
     if not fn_name or not test_cases:
         return None
 

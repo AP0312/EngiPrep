@@ -18,9 +18,9 @@ def run(code: str, stdin: str = '', timeout: int = config.CODE_TIMEOUT) -> dict:
         with open(filepath, 'w', encoding='utf-8') as f:
             f.write(code)
 
-        # Compile
+        # Compile with C++17 and helpful IDE-style warnings
         compile_result = subprocess.run(
-            ['g++', '-o', binary, filepath, '-lm', '-lstdc++'],
+            ['g++', '-std=c++17', '-Wall', '-Wextra', '-fdiagnostics-color=never', '-o', binary, filepath, '-lm', '-lstdc++'],
             capture_output=True,
             text=True,
             timeout=timeout,
@@ -32,6 +32,8 @@ def run(code: str, stdin: str = '', timeout: int = config.CODE_TIMEOUT) -> dict:
                 'stdout': compile_result.stdout,
                 'stderr': compile_result.stderr,
                 'exit_code': compile_result.returncode,
+                'filename': 'solution.cpp',
+                'tmpdir': tmpdir,
             }
 
         # Run
@@ -43,12 +45,19 @@ def run(code: str, stdin: str = '', timeout: int = config.CODE_TIMEOUT) -> dict:
             timeout=timeout,
             cwd=tmpdir,
         )
+        combined_stderr = ''
+        if compile_result.stderr.strip():
+            combined_stderr += compile_result.stderr.rstrip() + '\n'
+        if result.stderr:
+            combined_stderr += result.stderr
         status = 'success' if result.returncode == 0 else 'runtime_error'
         return {
             'status': status,
             'stdout': result.stdout,
-            'stderr': result.stderr,
+            'stderr': combined_stderr,
             'exit_code': result.returncode,
+            'filename': 'solution.cpp',
+            'tmpdir': tmpdir,
         }
     except subprocess.TimeoutExpired:
         return {

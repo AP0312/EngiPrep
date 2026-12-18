@@ -173,17 +173,28 @@ async function streamInterviewStartForGenericVoice() {
   try {
     const res = await fetch(`/api/sessions/${currentSessionId}/start`, { method: 'POST' });
     if (!res.ok) {
-      updateStreamingMessage(msgEl, `Error: Server error ${res.status}`);
+      const errData = await res.json().catch(() => ({}));
+      updateStreamingMessage(msgEl, `Error: ${errData.error || `Server error ${res.status}`}`);
       return;
     }
 
+    let hadError = false;
     const fullContent = await readSSEStream(res, {
-      onContent: (full) => updateStreamingMessage(msgEl, full),
-      onError: (err) => updateStreamingMessage(msgEl, `Error: ${err}`),
+      onContent: (full) => {
+        if (!hadError) updateStreamingMessage(msgEl, full);
+      },
+      onError: (err) => {
+        hadError = true;
+        updateStreamingMessage(msgEl, `Error: ${err}`);
+      },
     });
-    finalizeStreamingMessage(msgEl, fullContent);
-    if (fullContent) {
-      speakVoiceText(fullContent);
+    if (!hadError) {
+      if (fullContent) {
+        finalizeStreamingMessage(msgEl, fullContent);
+        speakVoiceText(fullContent);
+      } else {
+        updateStreamingMessage(msgEl, 'Error: AI provider returned an empty response. Check AI Provider Settings.');
+      }
     }
   } catch (e) {
     updateStreamingMessage(msgEl, `Connection error: ${e.message}`);
@@ -218,21 +229,32 @@ async function sendGenericVoiceMessage(text, extra = {}, options = {}) {
     });
 
     if (!res.ok) {
-      updateStreamingMessage(msgEl, `Error: Server error ${res.status}`);
+      const errData = await res.json().catch(() => ({}));
+      updateStreamingMessage(msgEl, `Error: ${errData.error || `Server error ${res.status}`}`);
       return;
     }
 
+    let hadError = false;
     const fullContent = await readSSEStream(res, {
-      onContent: (full) => updateStreamingMessage(msgEl, full),
+      onContent: (full) => {
+        if (!hadError) updateStreamingMessage(msgEl, full);
+      },
       onTestResults: (results) => renderTestResults(results, msgEl),
-      onError: (err) => updateStreamingMessage(msgEl, `Error: ${err}`),
+      onError: (err) => {
+        hadError = true;
+        updateStreamingMessage(msgEl, `Error: ${err}`);
+      },
     });
 
-    finalizeStreamingMessage(msgEl, fullContent);
-    if (fullContent.trim()) {
-      voiceTranscriptMessages.push({ role: 'assistant', content: fullContent.trim() });
-      saveTranscriptToServer();
-      speakVoiceText(fullContent);
+    if (!hadError) {
+      if (fullContent.trim()) {
+        finalizeStreamingMessage(msgEl, fullContent);
+        voiceTranscriptMessages.push({ role: 'assistant', content: fullContent.trim() });
+        saveTranscriptToServer();
+        speakVoiceText(fullContent);
+      } else {
+        updateStreamingMessage(msgEl, 'Error: AI provider returned an empty response. Check AI Provider Settings.');
+      }
     }
   } catch (e) {
     updateStreamingMessage(msgEl, `Connection error: ${e.message}`);

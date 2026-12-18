@@ -1,8 +1,9 @@
 import json
+import os
+import re
 import subprocess
 import sys
 import tempfile
-import os
 
 import config
 
@@ -199,6 +200,11 @@ print("__RESULTS__" + json.dumps(_results, default=str))
 '''
 
 
+def _user_code_line_offset(template: str) -> int:
+    """Return number of lines appearing before __USER_CODE__ in a harness template."""
+    return template.split('__USER_CODE__', 1)[0].count('\n')
+
+
 def run(user_code: str, function_name: str, test_cases: list, timeout: int = config.CODE_TIMEOUT) -> dict:
     """
     Execute user_code against test_cases by calling function_name.
@@ -216,7 +222,7 @@ def run(user_code: str, function_name: str, test_cases: list, timeout: int = con
         .replace('__TEST_CASES_JSON_REPR__', repr(json.dumps(test_cases)))
     )
 
-    return _run_harness(harness, timeout=timeout)
+    return _run_harness(harness, timeout=timeout, line_offset=_user_code_line_offset(HARNESS_TEMPLATE), user_code=user_code)
 
 
 def run_class(user_code: str, class_name: str, test_cases: list, timeout: int = config.CODE_TIMEOUT) -> dict:
@@ -228,10 +234,10 @@ def run_class(user_code: str, class_name: str, test_cases: list, timeout: int = 
         .replace('__TEST_CASES_JSON_REPR__', repr(json.dumps(test_cases)))
     )
 
-    return _run_harness(harness, timeout=timeout)
+    return _run_harness(harness, timeout=timeout, line_offset=_user_code_line_offset(CLASS_HARNESS_TEMPLATE), user_code=user_code)
 
 
-def _run_harness(harness: str, timeout: int = config.CODE_TIMEOUT) -> dict:
+def _run_harness(harness: str, timeout: int = config.CODE_TIMEOUT, line_offset: int = 0, user_code: str = '') -> dict:
     """Execute a generated harness file and parse structured results."""
 
     fd, path = tempfile.mkstemp(suffix='.py', prefix='codeprep_', dir=config.RUNNER_TEMP_DIR)
@@ -252,7 +258,7 @@ def _run_harness(harness: str, timeout: int = config.CODE_TIMEOUT) -> dict:
         if result.returncode != 0 and '__RESULTS__' not in stdout:
             error_msg = stderr.strip() if stderr.strip() else f'Process exited with code {result.returncode}'
             lines = error_msg.split('\n')
-            cleaned = _clean_traceback(lines)
+            cleaned = _clean_traceback(lines, line_offset=line_offset, user_line_count=len(user_code.splitlines()))
             return {
                 'success': False,
                 'results': [],
@@ -293,12 +299,29 @@ def _run_harness(harness: str, timeout: int = config.CODE_TIMEOUT) -> dict:
             pass
 
 
-def _clean_traceback(lines: list) -> str:
-    """Strip temp file paths from traceback to show cleaner errors."""
+def _clean_traceback(lines: list, line_offset: int = 0, user_line_count: int = 0) -> str:
+    """Strip temp file paths and adjust harness line offsets to match user code."""
     cleaned = []
+    frame_re = re.compile(r'(File ")(.+?)(")(, line )(\d+)')
     for line in lines:
         if 'codeprep_' in line and 'File "' in line:
-            line = line.replace(line.split('"')[1], '<your code>')
+            match = frame_re.search(line)
+            if match:
+                raw_lineno = int(match.group(5))
+                if line_offset and raw_lineno > line_offset:
+                    adj = raw_lineno - line_offset
+                    if not user_line_count or adj <= user_line_count:
+                        line = frame_re.sub(
+                            rf'\g<1><your code>\g<3>\g<4>{adj}',
+                            line,
+                            count=1,
+                        )
+                    else:
+                        line = line.replace(match.group(2), '<test harness>')
+                else:
+                    line = line.replace(match.group(2), '<your code>')
+            else:
+                line = line.replace(line.split('"')[1], '<your code>')
         cleaned.append(line)
     return '\n'.join(cleaned)
 

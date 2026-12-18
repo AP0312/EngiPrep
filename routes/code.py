@@ -177,6 +177,9 @@ def run_code():
         'stderr': result['stderr'],
         'exit_code': result['exit_code'],
         'status': result['status'],
+        'diagnostics': result.get('diagnostics', []),
+        'execution_time_ms': result.get('execution_time_ms', 0),
+        'execution_mode': result.get('execution_mode', 'local'),
     })
 
 
@@ -233,10 +236,14 @@ def translate_code():
             temperature=0.1,
             max_tokens=1000,
         )
-        translated = _clean_translated_code(response.choices[0].message.content)
+        if not getattr(response, 'choices', None):
+            return jsonify({'error': 'Translation returned no choices'}), 500
+        raw_content = getattr(response.choices[0].message, 'content', None) or ''
+        translated = _clean_translated_code(raw_content)
         if translated:
             return jsonify({'translated_code': translated, 'source': 'ai'})
     except Exception as exc:
+        formatted_error = ai.format_provider_error(exc)
         # AI failed — try local template fallback
         if from_lang == 'python':
             stub = _extract_simple_python_function_stub(code)
@@ -246,23 +253,24 @@ def translate_code():
                     return jsonify({
                         'translated_code': translated,
                         'source': 'local_template_fallback',
-                        'warning': str(exc),
+                        'warning': formatted_error,
                     })
-        return jsonify({'error': str(exc)}), 500
+        return jsonify({'error': formatted_error}), 500
 
     return jsonify({'error': 'Translation returned no code'}), 500
 
 
 @bp.route('/api/languages', methods=['GET'])
 def list_languages():
-    """Return list of supported languages with availability status."""
+    """Return list of supported languages with real local availability status."""
     languages = []
     for key, cfg in LANG_CONFIG.items():
+        avail = judge.check_language_availability(key)
         languages.append({
             'id': key,
             'label': cfg['label'],
             'extension': cfg['extension'],
-            'available': True,
-            'status': f'{cfg["label"]} is supported.',
+            'available': avail['available'],
+            'status': avail['status'],
         })
     return jsonify(languages)

@@ -8,7 +8,11 @@ bp = Blueprint('research', __name__)
 
 @bp.route('/api/research/chat', methods=['POST'])
 def research_chat():
-    client = ai.get_client()
+    try:
+        client = ai.get_client()
+        model = ai.get_model()
+    except ValueError as exc:
+        return jsonify({'error': str(exc)}), 400
 
     data = request.json or {}
     problem_id = data.get('problem_id')
@@ -34,7 +38,15 @@ def research_chat():
 
     messages = [{'role': 'system', 'content': system_message}]
     for msg in history:
-        messages.append({'role': msg.get('role', 'user'), 'content': msg.get('content', '')})
+        if not isinstance(msg, dict):
+            continue
+        role = msg.get('role', 'user')
+        if role not in ('user', 'assistant'):
+            continue
+        content = str(msg.get('content', '') or '')
+        if not content.strip():
+            continue
+        messages.append({'role': role, 'content': content})
     messages.append({'role': 'user', 'content': user_message})
     messages = ai.build_context_window(
         messages,
@@ -47,6 +59,7 @@ def research_chat():
             client, messages,
             temperature=config.RESEARCH_TEMPERATURE,
             max_tokens=config.RESEARCH_MAX_TOKENS,
+            model=model,
         )
 
     return Response(

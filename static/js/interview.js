@@ -86,12 +86,13 @@ async function startInterview(focus, problemId) {
     }
 
     currentSessionId = data.id;
-    currentInterviewProblemId = problemId || null;
+    currentInterviewProblemId = problemId != null ? String(problemId) : null;
     interviewTutorHistory = [];
     const tutorMessages = document.getElementById('interview-tutor-messages');
     if (tutorMessages) tutorMessages.innerHTML = '<div class="study-chat-placeholder">Ask for hints, concept explanations, or complexity guidance. The tutor won\'t give away the solution.</div>';
     setTutorSidebar(false);
-    const problem = problemId ? allProblems.find(p => p.id === problemId) : null;
+    const problem = problemId != null ? allProblems.find(p => String(p.id) === String(problemId)) : null;
+    currentInterviewProblem = problem || null;
     const title = problem ? problem.title : 'Technical Interview';
     const starterCode = problem?.starter_code || '# Write your solution here\n\n';
     originalStarterCode = starterCode;
@@ -165,10 +166,13 @@ async function resumeSession(id) {
   editor.setOption('indentWithTabs', langConfig.indentWithTabs);
 
   const container = document.getElementById('chat-messages');
-  if (session.problem_id) {
-    const resumeProblem = allProblems.find(p => p.id === session.problem_id);
+  currentInterviewProblemId = session.problem_id != null ? String(session.problem_id) : null;
+  if (session.problem_id != null) {
+    const resumeProblem = allProblems.find(p => String(p.id) === String(session.problem_id));
+    currentInterviewProblem = resumeProblem || null;
     container.innerHTML = resumeProblem ? renderInterviewProblemHeader(resumeProblem) : '';
   } else {
+    currentInterviewProblem = null;
     container.innerHTML = '';
   }
   resetOutputPanel();
@@ -189,6 +193,8 @@ function exitInterview() {
   stopTimer();
   cleanupVoice();
   currentSessionId = null;
+  currentInterviewProblem = null;
+  currentInterviewProblemId = null;
   showView('landing');
   loadSessions();
 }
@@ -219,13 +225,26 @@ async function streamInterviewStart(sessionId) {
   try {
     const res = await fetch(`/api/sessions/${sessionId}/start`, { method: 'POST' });
     if (!res.ok) {
-      updateStreamingMessage(msgEl, `Error: Server error ${res.status}`);
+      const errData = await res.json().catch(() => ({}));
+      updateStreamingMessage(msgEl, `Error: ${errData.error || `Server error ${res.status}`}`);
     } else {
+      let hadError = false;
       const fullContent = await readSSEStream(res, {
-        onContent: (full) => updateStreamingMessage(msgEl, full),
-        onError: (err) => updateStreamingMessage(msgEl, `Error: ${err}`),
+        onContent: (full) => {
+          if (!hadError) updateStreamingMessage(msgEl, full);
+        },
+        onError: (err) => {
+          hadError = true;
+          updateStreamingMessage(msgEl, `Error: ${err}`);
+        },
       });
-      finalizeStreamingMessage(msgEl, fullContent);
+      if (!hadError) {
+        if (fullContent) {
+          finalizeStreamingMessage(msgEl, fullContent);
+        } else {
+          updateStreamingMessage(msgEl, 'Error: AI provider returned an empty response. Check AI Provider Settings.');
+        }
+      }
     }
   } catch (e) {
     updateStreamingMessage(msgEl, `Connection error: ${e.message}`);
@@ -258,13 +277,26 @@ async function sendMessage() {
       body: JSON.stringify({ message: text, language: currentLanguage }),
     });
     if (!res.ok) {
-      updateStreamingMessage(msgEl, `Error: Server error ${res.status}`);
+      const errData = await res.json().catch(() => ({}));
+      updateStreamingMessage(msgEl, `Error: ${errData.error || `Server error ${res.status}`}`);
     } else {
+      let hadError = false;
       const fullContent = await readSSEStream(res, {
-        onContent: (full) => updateStreamingMessage(msgEl, full),
-        onError: (err) => updateStreamingMessage(msgEl, `Error: ${err}`),
+        onContent: (full) => {
+          if (!hadError) updateStreamingMessage(msgEl, full);
+        },
+        onError: (err) => {
+          hadError = true;
+          updateStreamingMessage(msgEl, `Error: ${err}`);
+        },
       });
-      finalizeStreamingMessage(msgEl, fullContent);
+      if (!hadError) {
+        if (fullContent) {
+          finalizeStreamingMessage(msgEl, fullContent);
+        } else {
+          updateStreamingMessage(msgEl, 'Error: AI provider returned an empty response. Check AI Provider Settings.');
+        }
+      }
     }
   } catch (e) {
     updateStreamingMessage(msgEl, `Connection error: ${e.message}`);
@@ -304,14 +336,27 @@ async function submitCode() {
       body: JSON.stringify({ message: text, code: code, language: currentLanguage }),
     });
     if (!res.ok) {
-      updateStreamingMessage(msgEl, `Error: Server error ${res.status}`);
+      const errData = await res.json().catch(() => ({}));
+      updateStreamingMessage(msgEl, `Error: ${errData.error || `Server error ${res.status}`}`);
     } else {
+      let hadError = false;
       const fullContent = await readSSEStream(res, {
-        onContent: (full) => updateStreamingMessage(msgEl, full),
+        onContent: (full) => {
+          if (!hadError) updateStreamingMessage(msgEl, full);
+        },
         onTestResults: (results) => renderTestResults(results, msgEl),
-        onError: (err) => updateStreamingMessage(msgEl, `Error: ${err}`),
+        onError: (err) => {
+          hadError = true;
+          updateStreamingMessage(msgEl, `Error: ${err}`);
+        },
       });
-      finalizeStreamingMessage(msgEl, fullContent);
+      if (!hadError) {
+        if (fullContent) {
+          finalizeStreamingMessage(msgEl, fullContent);
+        } else {
+          updateStreamingMessage(msgEl, 'Error: AI provider returned an empty response. Check AI Provider Settings.');
+        }
+      }
     }
 
     // Mark problem as attempted after successful submission

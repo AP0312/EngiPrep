@@ -639,9 +639,8 @@
   <div id="key-modal" class="modal" style="display:none">
     <div class="modal-content">
       <h2>API Key Required</h2>
-      <p>This app uses the Pollinations AI API (Claude) to simulate a real interviewer. Configure your API key to get
-        started.</p>
-      <p class="modal-instruction">Option 1: Click below to open settings and enter your API key:</p>
+      <p>Configure an AI provider to start mock interviews, problem generation, and tutoring. Pollinations AI works free with no key required.</p>
+      <p class="modal-instruction">Option 1: Click below to open settings and choose a provider or enter your API key:</p>
       <div style="display:flex;gap:8px;justify-content:center;margin:16px 0">
         <button class="btn btn-primary"
           onclick="document.getElementById('key-modal').style.display='none'; openSettingsModal();">⚙ Open AI
@@ -846,6 +845,9 @@
         key. Supports Pollinations, OpenRouter, OpenAI, NVIDIA, Groq, and more.</p>
 
       <div id="provider-cards" class="settings-provider-grid"></div>
+      <div id="settings-provider-note"
+        style="display:none;margin-bottom:12px;padding:8px 10px;border-radius:8px;font-size:12px;line-height:1.4;color:var(--text-muted);background:rgba(99,102,241,0.08);border:1px solid rgba(99,102,241,0.2)">
+      </div>
 
       <div class="settings-form">
         <div class="settings-field">
@@ -855,23 +857,38 @@
         </div>
 
         <div id="settings-key-row" class="settings-field">
-          <label style="font-size:12px;font-weight:600;display:block;margin-bottom:4px">API Key (Optional for free providers)</label>
+          <label id="settings-key-label" style="font-size:12px;font-weight:600;display:block;margin-bottom:4px">API Key (Optional for free providers)</label>
           <input type="password" id="settings-api-key" placeholder="sk-... or your provider key"
             style="width:100%;padding:8px 10px;border-radius:8px;border:1px solid var(--border);background:var(--bg-secondary);color:var(--text-primary);font-size:13px;box-sizing:border-box">
           <p style="font-size:11px;color:var(--text-muted);margin-top:4px">🔒 Your key is stored only in your browser's
-            localStorage. Never sent to our servers.</p>
+            localStorage and sent via this local server directly to your chosen provider.</p>
         </div>
 
         <div class="settings-field">
-          <label style="font-size:12px;font-weight:600;display:block;margin-bottom:4px">Model</label>
-          <input type="text" id="settings-model" list="models-list" placeholder="Enter or select model name..."
+          <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;margin-bottom:4px">
+            <label style="font-size:12px;font-weight:600;margin:0">Model</label>
+            <button type="button" class="btn btn-ghost btn-sm" id="settings-fetch-models-btn"
+              onclick="fetchProviderModels(true)" style="padding:2px 8px;font-size:11px">
+              ↻ Fetch Models
+            </button>
+          </div>
+          <select id="settings-model-select"
+            style="width:100%;padding:8px 10px;border-radius:8px;border:1px solid var(--border);background:var(--bg-secondary);color:var(--text-primary);font-size:13px;box-sizing:border-box;margin-bottom:6px;display:none">
+          </select>
+          <input type="text" id="settings-model" list="models-list" placeholder="Auto-fills from Base URL or type manually..."
             style="width:100%;padding:8px 10px;border-radius:8px;border:1px solid var(--border);background:var(--bg-secondary);color:var(--text-primary);font-size:13px;box-sizing:border-box">
           <datalist id="models-list"></datalist>
+          <p id="settings-models-status" style="display:none;font-size:11px;color:var(--text-muted);margin:4px 0 0"></p>
+        </div>
+
+        <div id="settings-modal-status"
+          style="display:none;margin-top:8px;padding:8px 10px;border-radius:8px;font-size:12px;line-height:1.4;word-break:break-word">
         </div>
       </div>
       </div>
 
       <div class="settings-modal-footer">
+        <button class="btn btn-secondary btn-sm" id="settings-test-btn" onclick="testProviderSettings()">Test Connection</button>
         <button class="btn btn-secondary btn-sm" onclick="closeSettingsModal()">Cancel</button>
         <button class="btn btn-primary btn-sm" onclick="saveSettings()">💾 Save Settings</button>
       </div>

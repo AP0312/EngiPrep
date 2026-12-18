@@ -27,8 +27,8 @@ EngiPrep is a **locally-running** coding interview preparation platform that sim
 - **🔒 Cybersecurity domain** — SQL injection detection, JWT validation, password security, and more
 - **🌐 Full Stack domain** — URL routing, middleware pipelines, JSON schema validation, REST API design
 - **AI Problem Generator** — Generate fresh problems on-the-fly using Claude AI (ephemeral — frontend only, no DB bloat)
-- **Multi-Language Editor** — Code in Python, JavaScript, Java, C++, Go, Rust, TypeScript, and more with auto-translated starter code
-- **Multi-Provider AI** — Use Pollinations, OpenRouter, OpenAI, Groq, or any OpenAI-compatible provider
+- **Multi-Language Editor** — Code in Python, JavaScript, C, C++, Java, and SQL with local execution, IDE-style line/column error highlighting, compiler warnings, and auto-translated starter code
+- **Multi-Provider AI** — Use Pollinations (free, no key), Anthropic (Claude), OpenRouter, OpenAI, NVIDIA NIM, Groq, Together AI, or any OpenAI-compatible provider with **auto model discovery** and **Test Connection**
 - **Study Mode** — Research problems with an AI tutor before committing to an interview
 - **Voice Mode** — Practice talking through solutions using WebRTC voice interviews
 - **100% Local** — All data stays on your machine. Nothing is stored externally.
@@ -49,8 +49,8 @@ EngiPrep is a **locally-running** coding interview preparation platform that sim
 #### 1. Clone the repository
 
 ```bash
-git clone https://github.com/Dipendr98/EngiPrep-.git
-cd EngiPrep-
+git clone https://github.com/Dipendr98/EngiPrep.git
+cd EngiPrep
 ```
 
 #### 2. Create a virtual environment (recommended)
@@ -75,28 +75,44 @@ pip install -r requirements.txt
 
 #### 4. Set up environment variables
 
-Create a `.env` file in the project root:
+Copy `.env.example` to `.env` (optional — defaults use free Pollinations AI with no API key required):
 
-```env
-# Optional: API Key for your preferred provider
-# OPENAI_API_KEY=your-api-key-here
-
-# Optional: Override defaults
-# OPENAI_BASE_URL=https://text.pollinations.ai/openai
-# CHAT_MODEL=openai
+```bash
+cp .env.example .env
 ```
 
-> **Note:** The default provider (Pollinations AI) is free and does not require an API key to start.
+Or configure your AI provider directly inside the app via **AI Provider Settings**:
+- Entering a **Base URL** (and API key if required) **automatically fetches available models** into the Model dropdown.
+- Click **Test Connection** to verify credentials and latency before starting.
+- For **Anthropic (Claude)**, use Base URL `https://api.anthropic.com/v1/` (parameters unsupported by a model, such as `temperature` on `claude-opus-5-5`, are handled automatically).
 
-#### 5. Run the application
+#### 5. Optional: Local language compilers
+
+Python and SQL work out of the box. To run JavaScript, C, C++, and Java locally:
+
+- **macOS (Homebrew):**
+  ```bash
+  brew install node gcc openjdk
+  ```
+- **Ubuntu / Debian:**
+  ```bash
+  sudo apt update && sudo apt install -y nodejs gcc g++ default-jdk-headless
+  ```
+- **Windows (Scoop):**
+  ```powershell
+  python scripts/install_language_toolchains.py
+  ```
+- **Docker:** `Dockerfile` already includes all 6 runtimes (`python`, `node`, `gcc`, `g++`, `openjdk`, `sqlite3`).
+
+#### 6. Run the application
 
 ```bash
 python app.py
 ```
 
-#### 6. Open in browser
+#### 7. Open in browser
 
-Navigate to **http://localhost:5000** — that's it! 🎉
+Navigate to **http://localhost:5000** (or set `PORT=5001 python app.py` on macOS if port `5000` is used by AirPlay Receiver) — that's it! 🎉
 
 ---
 

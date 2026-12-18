@@ -365,7 +365,9 @@ def _generate_problem_payload(client, prompt, category, difficulty, topic):
         max_tokens=3000,
         response_format={'type': 'json_object'},
     )
-    raw = response.choices[0].message.content or ''
+    raw = ''
+    if getattr(response, 'choices', None):
+        raw = getattr(response.choices[0].message, 'content', None) or ''
 
     try:
         return _normalize_problem_data(_parse_ai_response(raw), category, difficulty, topic)
@@ -395,7 +397,9 @@ def _generate_problem_payload(client, prompt, category, difficulty, topic):
             max_tokens=3000,
             response_format={'type': 'json_object'},
         )
-        repaired_raw = repair_response.choices[0].message.content or ''
+        repaired_raw = ''
+        if getattr(repair_response, 'choices', None):
+            repaired_raw = getattr(repair_response.choices[0].message, 'content', None) or ''
         return _normalize_problem_data(_parse_ai_response(repaired_raw), category, difficulty, topic)
 
 
@@ -447,18 +451,17 @@ def generate_problem(category=None, difficulty=None, topic=None):
         pool = TOPIC_POOLS.get(category, ['general algorithms'])
         topic = random.choice(pool)
 
-    client = ai.get_client()
-    prompt = GENERATE_PROMPT.format(
-        topic=topic,
-        difficulty=difficulty,
-        category=category,
-        existing_titles_block=_build_existing_titles_block(),
-    )
-
     try:
+        client = ai.get_client()
+        prompt = GENERATE_PROMPT.format(
+            topic=topic,
+            difficulty=difficulty,
+            category=category,
+            existing_titles_block=_build_existing_titles_block(),
+        )
         problem_data = _generate_problem_payload(client, prompt, category, difficulty, topic)
     except Exception as e:
-        return {'error': f'AI generation failed: {str(e)}'}
+        return {'error': f'AI generation failed: {ai.format_provider_error(e)}'}
 
     # Assign ID and save
     problem_id = _next_problem_id()
@@ -502,18 +505,17 @@ def generate_problem_ephemeral(category=None, difficulty=None, topic=None,
         pool = TOPIC_POOLS.get(category, ['general algorithms'])
         topic = random.choice(pool)
 
-    client = ai.get_client()
-    prompt = GENERATE_PROMPT.format(
-        topic=topic,
-        difficulty=difficulty,
-        category=category,
-        existing_titles_block=_build_existing_titles_block(extra_titles),
-    )
-
     try:
+        client = ai.get_client()
+        prompt = GENERATE_PROMPT.format(
+            topic=topic,
+            difficulty=difficulty,
+            category=category,
+            existing_titles_block=_build_existing_titles_block(extra_titles),
+        )
         problem_data = _generate_problem_payload(client, prompt, category, difficulty, topic)
     except Exception as e:
-        return {'error': f'AI generation failed: {str(e)}'}
+        return {'error': f'AI generation failed: {ai.format_provider_error(e)}'}
 
     # Assign a temporary negative ID (won't be saved)
     import time

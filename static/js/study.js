@@ -217,23 +217,28 @@ async function sendResearchMessage() {
       const errData = await res.json().catch(() => ({}));
       msgEl.querySelector('.message-bubble').innerHTML = `Error: ${escapeHtml(errData.error || `Server error ${res.status}`)}`;
     } else {
+      let hadError = false;
       const fullContent = await readSSEStream(res, {
         onContent: (full) => {
+          if (hadError) return;
           msgEl.querySelector('.message-bubble').innerHTML = renderMarkdown(full);
           document.getElementById('study-chat-messages').scrollTop =
             document.getElementById('study-chat-messages').scrollHeight;
         },
         onError: (err) => {
+          hadError = true;
           msgEl.querySelector('.message-bubble').innerHTML = `Error: ${escapeHtml(err)}`;
         },
       });
 
-      if (fullContent) {
-        msgEl.querySelector('.message-bubble').innerHTML = renderMarkdown(fullContent);
-      }
-      if (fullContent) {
-        researchChatHistory.push({ role: 'user', content: text });
-        researchChatHistory.push({ role: 'assistant', content: fullContent });
+      if (!hadError) {
+        if (fullContent) {
+          msgEl.querySelector('.message-bubble').innerHTML = renderMarkdown(fullContent);
+          researchChatHistory.push({ role: 'user', content: text });
+          researchChatHistory.push({ role: 'assistant', content: fullContent });
+        } else {
+          msgEl.querySelector('.message-bubble').innerHTML = 'Error: AI provider returned an empty response. Check AI Provider Settings.';
+        }
       }
     }
   } catch (e) {
@@ -318,22 +323,27 @@ async function sendInterviewTutorMessage() {
       const errData = await res.json().catch(() => ({}));
       msgEl.querySelector('.message-bubble').innerHTML = `Error: ${escapeHtml(errData.error || `Server error ${res.status}`)}`;
     } else {
+      let hadError = false;
       const fullContent = await readSSEStream(res, {
         onContent: (full) => {
+          if (hadError) return;
           msgEl.querySelector('.message-bubble').innerHTML = renderMarkdown(full);
           container.scrollTop = container.scrollHeight;
         },
         onError: (err) => {
+          hadError = true;
           msgEl.querySelector('.message-bubble').innerHTML = `Error: ${escapeHtml(err)}`;
         },
       });
 
-      if (fullContent) {
-        msgEl.querySelector('.message-bubble').innerHTML = renderMarkdown(fullContent);
-      }
-      if (fullContent) {
-        interviewTutorHistory.push({ role: 'user', content: text });
-        interviewTutorHistory.push({ role: 'assistant', content: fullContent });
+      if (!hadError) {
+        if (fullContent) {
+          msgEl.querySelector('.message-bubble').innerHTML = renderMarkdown(fullContent);
+          interviewTutorHistory.push({ role: 'user', content: text });
+          interviewTutorHistory.push({ role: 'assistant', content: fullContent });
+        } else {
+          msgEl.querySelector('.message-bubble').innerHTML = 'Error: AI provider returned an empty response. Check AI Provider Settings.';
+        }
       }
     }
   } catch (e) {

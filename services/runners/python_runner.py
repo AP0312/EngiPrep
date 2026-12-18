@@ -27,6 +27,8 @@ def run(code: str, stdin: str = '', timeout: int = config.CODE_TIMEOUT) -> dict:
             'stdout': result.stdout,
             'stderr': result.stderr,
             'exit_code': result.returncode,
+            'filename': 'solution.py',
+            'tmpdir': tmpdir,
         }
     except subprocess.TimeoutExpired:
         return {

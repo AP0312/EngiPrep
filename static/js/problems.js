@@ -377,21 +377,27 @@ async function generateProblems() {
     const errors = data.errors || [];
 
     if (generated.length > 0) {
-      status.style.color = '#22c55e';
-      status.innerHTML = `✅ Generated ${generated.length} new problem${generated.length > 1 ? 's' : ''}! (temporary — disappears on refresh)<br>` +
-        generated.map(p => `• <strong>${p.title}</strong> (${p.difficulty})`).join('<br>');
-
       const taggedGenerated = generated.map(p => ({ ...p, _ephemeral: true }));
       allProblems = mergeProblemsWithGenerated(allProblems, taggedGenerated);
       saveGeneratedProblemsToSession();
-      status.innerHTML = `Generated ${generated.length} new problem${generated.length > 1 ? 's' : ''}! (kept in this tab until you close it)<br>` +
-        generated.map(p => `• <strong>${p.title}</strong> (${p.difficulty})`).join('<br>');
+      status.style.color = '#22c55e';
+      status.innerHTML = `✅ Generated ${generated.length} new problem${generated.length > 1 ? 's' : ''}! (kept in this tab until you close it)<br>` +
+        generated.map(p => `• <strong>${escapeHtml(p.title)}</strong> (${escapeHtml(p.difficulty)})`).join('<br>');
       renderProblems();
       updateProgressChip();
     }
 
     if (errors.length > 0) {
-      status.innerHTML += `<br><span style="color:#ef4444">${errors.length} failed</span>`;
+      const errDetail = escapeHtml(errors[0]);
+      if (generated.length === 0) {
+        status.style.color = '#ef4444';
+        status.innerHTML = `❌ Failed to generate ${errors.length} problem${errors.length > 1 ? 's' : ''}:<br>${errDetail}`;
+      } else {
+        status.innerHTML += `<br><span style="color:#ef4444">⚠ ${errors.length} failed: ${errDetail}</span>`;
+      }
+    } else if (generated.length === 0) {
+      status.style.color = '#ef4444';
+      status.textContent = '❌ No problems were generated. Check AI Provider Settings and try again.';
     }
   } catch (e) {
     status.textContent = '❌ Connection error: ' + e.message;

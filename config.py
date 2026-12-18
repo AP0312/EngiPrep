@@ -41,8 +41,12 @@ os.makedirs(SESSIONS_DIR, exist_ok=True)
 os.makedirs(RUNNER_TEMP_DIR, exist_ok=True)
 
 # Pollinations AI (OpenAI-compatible)
-OPENAI_BASE_URL = os.environ.get('OPENAI_BASE_URL', 'https://text.pollinations.ai/openai')
-CHAT_MODEL = os.environ.get('OPENAI_MODEL', os.environ.get('CHAT_MODEL', 'openai'))
+OPENAI_BASE_URL = (os.environ.get('OPENAI_BASE_URL') or '').strip() or 'https://text.pollinations.ai/openai'
+CHAT_MODEL = (
+    (os.environ.get('OPENAI_MODEL') or '').strip()
+    or (os.environ.get('CHAT_MODEL') or '').strip()
+    or 'openai'
+)
 
 # OpenAI models (used only for realtime/voice features)
 REALTIME_MODEL = 'gpt-4o-realtime-preview'

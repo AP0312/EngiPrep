@@ -21,6 +21,7 @@ let currentStudyProblem = null;
 let researchChatHistory = [];
 let isResearchStreaming = false;
 
+let currentInterviewProblem = null;
 let currentInterviewProblemId = null;
 let interviewTutorHistory = [];
 let isInterviewTutorStreaming = false;

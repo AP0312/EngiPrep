@@ -101,6 +101,34 @@ async function readSSEStream(response, callbacks) {
     scheduleFrame(flushContent);
   };
 
+  const processLine = (line) => {
+    const trimmed = line.replace(/\r$/, '');
+    if (!trimmed.startsWith('data:')) return;
+    const raw = trimmed.slice(5).trimStart();
+    if (!raw || raw === '[DONE]') return;
+    try {
+      const data = JSON.parse(raw);
+      if (data.content) {
+        fullContent += data.content;
+        pendingContent = fullContent;
+        pendingChunk += data.content;
+        scheduleContentFlush();
+      }
+      if (data.test_results && callbacks.onTestResults) {
+        flushContent();
+        callbacks.onTestResults(data.test_results);
+      }
+      if (data.error && callbacks.onError) {
+        flushContent();
+        callbacks.onError(data.error);
+      }
+      if (data.done && callbacks.onDone) {
+        flushContent();
+        callbacks.onDone(fullContent);
+      }
+    } catch (e) {}
+  };
+
   while (true) {
     const { done, value } = await reader.read();
     if (done) break;
@@ -110,28 +138,14 @@ async function readSSEStream(response, callbacks) {
     buffer = lines.pop();
 
     for (const line of lines) {
-      if (!line.startsWith('data: ')) continue;
-      try {
-        const data = JSON.parse(line.slice(6));
-        if (data.content) {
-          fullContent += data.content;
-          pendingContent = fullContent;
-          pendingChunk += data.content;
-          scheduleContentFlush();
-        }
-        if (data.test_results && callbacks.onTestResults) {
-          flushContent();
-          callbacks.onTestResults(data.test_results);
-        }
-        if (data.error && callbacks.onError) {
-          flushContent();
-          callbacks.onError(data.error);
-        }
-        if (data.done && callbacks.onDone) {
-          flushContent();
-          callbacks.onDone(fullContent);
-        }
-      } catch (e) {}
+      processLine(line);
+    }
+  }
+
+  buffer += decoder.decode();
+  if (buffer.trim()) {
+    for (const line of buffer.split('\n')) {
+      processLine(line);
     }
   }
 
