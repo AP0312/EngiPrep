@@ -4403,3 +4403,29 @@ body::after {
   white-space: pre-wrap;
   margin-bottom: 6px;
 }
+
+/* ── Voice Live Transcript & Turn Control ── */
+
+.voice-live-transcript {
+  width: 100%;
+  max-width: 440px;
+  min-height: 20px;
+  padding: 6px 10px;
+  border-radius: 8px;
+  background: var(--bg-primary);
+  border: 1px dashed var(--border);
+  color: var(--text-primary);
+  font-size: 12px;
+  line-height: 1.4;
+  text-align: center;
+  word-break: break-word;
+}
+
+.voice-status.processing {
+  color: var(--text-secondary);
+}
+
+#voice-turn-btn {
+  border-color: rgba(99, 102, 241, 0.35);
+  color: var(--accent);
+}

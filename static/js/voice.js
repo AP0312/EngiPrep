@@ -1,9 +1,205 @@
 let voiceRecognition = null;
 let voiceModeKind = null;
 let voiceRecognitionRestartTimer = null;
+let voiceSilenceTimer = null;
+let voiceCooldownTimer = null;
+let voiceCooldownUntil = 0;
+
+let isAssistantSpeaking = false;
+let isRecognitionActive = false;
+let speechGenerationId = 0;
+let pendingFinalTranscript = '';
+let pendingInterimTranscript = '';
+let lastSpokenText = '';
+let lastSpokenEndedAt = 0;
+
+const VOICE_SILENCE_MS = 1600;
+const VOICE_ECHO_COOLDOWN_MS = 700;
+const VOICE_REALTIME_COOLDOWN_MS = 550;
+const VOICE_ECHO_FILTER_WINDOW_MS = 4500;
 
 function isSpeechPlaybackActive() {
-  return !!(window.speechSynthesis && window.speechSynthesis.speaking);
+  return isAssistantSpeaking || !!(window.speechSynthesis && window.speechSynthesis.speaking);
+}
+
+function setLiveTranscript(text) {
+  const el = document.getElementById('voice-live-transcript');
+  if (!el) return;
+  const cleaned = String(text || '').trim();
+  if (!cleaned) {
+    el.textContent = '';
+    el.style.display = 'none';
+    return;
+  }
+  el.textContent = cleaned;
+  el.style.display = 'block';
+}
+
+function updateTurnActionButton() {
+  const btn = document.getElementById('voice-turn-btn');
+  if (!btn) return;
+  if (isAssistantSpeaking) {
+    btn.textContent = 'Interrupt';
+    btn.style.display = 'inline-flex';
+  } else if (voiceModeKind === 'generic' && (pendingFinalTranscript.trim() || pendingInterimTranscript.trim())) {
+    btn.textContent = 'Send Turn';
+    btn.style.display = 'inline-flex';
+  } else {
+    btn.style.display = 'none';
+  }
+}
+
+function setRealtimeMicEnabled(enabled) {
+  if (!voiceStream) return;
+  const allow = Boolean(enabled && !micMuted && !isAssistantSpeaking);
+  voiceStream.getAudioTracks().forEach(t => { t.enabled = allow; });
+}
+
+function releaseVoiceStream() {
+  if (voiceStream) {
+    voiceStream.getTracks().forEach(t => t.stop());
+    voiceStream = null;
+  }
+}
+
+function normalizeEchoText(text) {
+  return String(text || '')
+    .toLowerCase()
+    .replace(/[^a-z0-9\s]/g, ' ')
+    .replace(/\s+/g, ' ')
+    .trim();
+}
+
+function isLikelySelfEcho(transcript) {
+  if (!lastSpokenText) return false;
+  if (Date.now() - lastSpokenEndedAt > VOICE_ECHO_FILTER_WINDOW_MS && !isAssistantSpeaking) {
+    return false;
+  }
+  const heard = normalizeEchoText(transcript);
+  const spoken = normalizeEchoText(lastSpokenText);
+  if (!heard || !spoken) return false;
+  if (heard.length >= 12 && spoken.includes(heard)) return true;
+
+  const heardWords = heard.split(' ').filter(w => w.length > 2);
+  if (heardWords.length < 3) return false;
+  const spokenSet = new Set(spoken.split(' ').filter(w => w.length > 2));
+  const overlap = heardWords.filter(w => spokenSet.has(w)).length;
+  return (overlap / heardWords.length) >= 0.65;
+}
+
+function pickBestEnglishVoice() {
+  const synth = window.speechSynthesis;
+  if (!synth) return null;
+  const voices = synth.getVoices() || [];
+  if (!voices.length) return null;
+
+  const preferredPatterns = [
+    /natural|neural/i,
+    /enhanced|premium/i,
+    /samantha|daniel|karen|moira|tessa|serena/i,
+    /google us english|google uk english/i,
+    /microsoft (aria|guy|jenny|ryan)/i,
+  ];
+
+  const englishVoices = voices.filter(v => /^en(-|_|$)/i.test(v.lang));
+  const pool = englishVoices.length ? englishVoices : voices;
+
+  for (const pattern of preferredPatterns) {
+    const match = pool.find(v => pattern.test(v.name));
+    if (match) return match;
+  }
+  return pool.find(v => v.default) || pool[0];
+}
+
+function splitIntoSpeechChunks(text, maxLen = 190) {
+  const sentences = text
+    .split(/(?<=[.!?])\s+/)
+    .map(s => s.trim())
+    .filter(Boolean);
+
+  if (!sentences.length) return [text];
+
+  const chunks = [];
+  let current = '';
+  for (const sentence of sentences) {
+    if (!current) {
+      current = sentence;
+    } else if ((current.length + 1 + sentence.length) <= maxLen) {
+      current += ' ' + sentence;
+    } else {
+      chunks.push(current);
+      current = sentence;
+    }
+  }
+  if (current) chunks.push(current);
+  return chunks;
+}
+
+function cancelPendingSilenceTurn() {
+  clearTimeout(voiceSilenceTimer);
+  voiceSilenceTimer = null;
+}
+
+function clearPendingTranscript() {
+  pendingFinalTranscript = '';
+  pendingInterimTranscript = '';
+  cancelPendingSilenceTurn();
+  setLiveTranscript('');
+  updateTurnActionButton();
+}
+
+function abortVoiceRecognition() {
+  clearTimeout(voiceRecognitionRestartTimer);
+  voiceRecognitionRestartTimer = null;
+  cancelPendingSilenceTurn();
+  if (!voiceRecognition) return;
+  try {
+    voiceRecognition.abort();
+  } catch (e) {
+    try { voiceRecognition.stop(); } catch (_) {}
+  }
+  isRecognitionActive = false;
+}
+
+function stopAssistantSpeech() {
+  speechGenerationId += 1;
+  isAssistantSpeaking = false;
+  if (window.speechSynthesis) {
+    try { window.speechSynthesis.cancel(); } catch (e) {}
+  }
+  updateTurnActionButton();
+}
+
+function interruptAssistant() {
+  if (voiceModeKind === 'realtime') {
+    isAssistantSpeaking = false;
+    clearTimeout(voiceCooldownTimer);
+    if (voiceDc && voiceDc.readyState === 'open') {
+      try { voiceDc.send(JSON.stringify({ type: 'response.cancel' })); } catch (e) {}
+    }
+    setRealtimeMicEnabled(!micMuted);
+    setVoiceStatus(micMuted ? 'muted' : 'listening', micMuted ? 'Muted' : 'Listening...');
+    updateTurnActionButton();
+    return;
+  }
+
+  stopAssistantSpeech();
+  voiceCooldownUntil = Date.now() + 250;
+  updateTurnActionButton();
+  if (!micMuted) {
+    setVoiceStatus('listening', 'Listening...');
+    queueVoiceRecognitionRestart(260);
+  }
+}
+
+function handleVoiceTurnAction() {
+  if (isAssistantSpeaking) {
+    interruptAssistant();
+    return;
+  }
+  if (voiceModeKind === 'generic') {
+    flushPendingVoiceTurn();
+  }
 }
 
 async function startVoiceSession(focus) {
@@ -11,23 +207,43 @@ async function startVoiceSession(focus) {
   voiceTranscriptMessages = [];
   currentAssistantTranscriptEl = null;
   currentAssistantTranscript = '';
+  lastSpokenText = '';
+  lastSpokenEndedAt = 0;
+  voiceCooldownUntil = 0;
+  isAssistantSpeaking = false;
+  clearPendingTranscript();
 
   try {
-    voiceStream = await navigator.mediaDevices.getUserMedia({ audio: true });
+    voiceStream = await navigator.mediaDevices.getUserMedia({
+      audio: {
+        echoCancellation: true,
+        noiseSuppression: true,
+        autoGainControl: true,
+      },
+    });
   } catch (e) {
-    setVoiceStatus('Mic denied');
+    setVoiceStatus('muted', 'Mic denied');
     appendMessage('assistant', 'Could not access your microphone. Please allow mic access and try again, or use text mode.');
     return;
   }
 
+  // Warm up browser voice list early for natural TTS selection
+  if (window.speechSynthesis) {
+    window.speechSynthesis.getVoices();
+  }
+
   micMuted = false;
   updateMicButton();
+  updateTurnActionButton();
 
   if (shouldUseOpenAIRealtimeVoice()) {
     await startOpenAIRealtimeVoice(focus);
     return;
   }
 
+  // In browser voice mode, Web Speech manages its own mic capture — release raw stream
+  // to avoid holding a duplicate open mic track.
+  releaseVoiceStream();
   await startGenericVoiceSession();
 }
 
@@ -41,7 +257,7 @@ function shouldUseOpenAIRealtimeVoice() {
 
 async function startOpenAIRealtimeVoice(focus) {
   voiceModeKind = 'realtime';
-  setVoiceStatus('Connecting...');
+  setVoiceStatus('processing', 'Connecting...');
 
   voicePc = new RTCPeerConnection();
 
@@ -59,7 +275,7 @@ async function startOpenAIRealtimeVoice(focus) {
 
   voicePc.oniceconnectionstatechange = () => {
     if (voicePc.iceConnectionState === 'disconnected' || voicePc.iceConnectionState === 'failed') {
-      setVoiceStatus('Disconnected');
+      setVoiceStatus('muted', 'Disconnected');
     }
   };
 
@@ -75,7 +291,7 @@ async function startOpenAIRealtimeVoice(focus) {
 
     if (!sdpResp.ok) {
       const err = await readVoiceErrorResponse(sdpResp);
-      setVoiceStatus('Connection failed');
+      setVoiceStatus('muted', 'Connection failed');
       appendMessage('assistant', err);
       cleanupVoice();
       return;
@@ -84,7 +300,7 @@ async function startOpenAIRealtimeVoice(focus) {
     const answerSdp = await sdpResp.text();
     await voicePc.setRemoteDescription({ type: 'answer', sdp: answerSdp });
   } catch (e) {
-    setVoiceStatus('Connection error');
+    setVoiceStatus('muted', 'Connection error');
     appendMessage('assistant', `Connection error: ${e.message}`);
     cleanupVoice();
   }
@@ -92,60 +308,112 @@ async function startOpenAIRealtimeVoice(focus) {
 
 async function startGenericVoiceSession() {
   voiceModeKind = 'generic';
-  appendVoiceTranscriptBanner('Browser voice mode');
-  setVoiceStatus('processing', 'Starting interview...');
-
-  await streamInterviewStartForGenericVoice();
+  appendVoiceTranscriptBanner('Voice interview mode (echo-guarded · mic auto-pauses while interviewer speaks)');
 
   const RecognitionCtor = window.SpeechRecognition || window.webkitSpeechRecognition;
-  if (!RecognitionCtor) {
-    setVoiceStatus('muted', 'Voice input unsupported');
-    appendMessage('assistant', 'This browser does not support speech recognition. Voice output can still speak replies, but microphone transcription needs Chrome or another Web Speech compatible browser.');
-    return;
+  if (RecognitionCtor) {
+    voiceRecognition = new RecognitionCtor();
+    voiceRecognition.lang = 'en-US';
+    voiceRecognition.interimResults = true;
+    voiceRecognition.continuous = true;
+
+    voiceRecognition.onstart = () => {
+      isRecognitionActive = true;
+      if (micMuted || isStreaming || isSpeechPlaybackActive() || Date.now() < voiceCooldownUntil) {
+        abortVoiceRecognition();
+        return;
+      }
+      setVoiceStatus('listening', 'Listening — speak naturally...');
+    };
+
+    voiceRecognition.onresult = (event) => {
+      // Strictly ignore anything picked up while muted, streaming, speaking, or in cooldown
+      if (micMuted || isStreaming || isSpeechPlaybackActive() || Date.now() < voiceCooldownUntil) {
+        clearPendingTranscript();
+        abortVoiceRecognition();
+        return;
+      }
+
+      let finalPiece = '';
+      let interimPiece = '';
+      for (let i = event.resultIndex; i < event.results.length; i += 1) {
+        const result = event.results[i];
+        const text = (result[0]?.transcript || '').trim();
+        if (!text) continue;
+        if (result.isFinal) {
+          finalPiece += (finalPiece ? ' ' : '') + text;
+        } else {
+          interimPiece += (interimPiece ? ' ' : '') + text;
+        }
+      }
+
+      if (finalPiece) {
+        if (isLikelySelfEcho(finalPiece)) {
+          return;
+        }
+        pendingFinalTranscript = [pendingFinalTranscript, finalPiece].filter(Boolean).join(' ').trim();
+      }
+      pendingInterimTranscript = interimPiece;
+
+      const preview = [pendingFinalTranscript, pendingInterimTranscript].filter(Boolean).join(' ').trim();
+      if (!preview) return;
+
+      if (!pendingFinalTranscript && isLikelySelfEcho(preview)) {
+        return;
+      }
+
+      setLiveTranscript(`Hearing: "${preview}"`);
+      updateTurnActionButton();
+
+      cancelPendingSilenceTurn();
+      voiceSilenceTimer = setTimeout(() => {
+        flushPendingVoiceTurn();
+      }, VOICE_SILENCE_MS);
+    };
+
+    voiceRecognition.onerror = (event) => {
+      isRecognitionActive = false;
+      if (event.error === 'not-allowed' || event.error === 'service-not-allowed') {
+        setVoiceStatus('muted', 'Mic blocked');
+        appendMessage('assistant', 'Browser speech recognition is blocked. Allow microphone and speech access, then try voice mode again.');
+        return;
+      }
+      if (event.error === 'no-speech' || event.error === 'aborted') {
+        return;
+      }
+      setVoiceStatus('processing', 'Listening paused...');
+    };
+
+    voiceRecognition.onend = () => {
+      isRecognitionActive = false;
+      if (
+        voiceModeKind === 'generic'
+        && !micMuted
+        && !isStreaming
+        && !isSpeechPlaybackActive()
+      ) {
+        const delay = Math.max(350, voiceCooldownUntil - Date.now());
+        queueVoiceRecognitionRestart(delay);
+      }
+    };
+  } else {
+    appendMessage('assistant', 'This browser does not support speech recognition. Voice output can still speak replies, but microphone input needs Chrome or Edge.');
   }
 
-  voiceRecognition = new RecognitionCtor();
-  voiceRecognition.lang = 'en-US';
-  voiceRecognition.interimResults = false;
-  voiceRecognition.continuous = false;
+  // Present the opening question first; mic opens ONLY after interviewer finishes speaking
+  setVoiceStatus('processing', 'Interviewer joining...');
+  await streamInterviewStartForGenericVoice();
+}
 
-  voiceRecognition.onstart = () => {
-    if (!micMuted) {
-      setVoiceStatus('listening', 'Listening...');
-    }
-  };
+function flushPendingVoiceTurn() {
+  cancelPendingSilenceTurn();
+  const transcript = [pendingFinalTranscript, pendingInterimTranscript].filter(Boolean).join(' ').trim();
+  clearPendingTranscript();
+  if (!transcript || micMuted || isStreaming || isSpeechPlaybackActive()) return;
+  if (isLikelySelfEcho(transcript)) return;
 
-  voiceRecognition.onresult = async (event) => {
-    const transcript = Array.from(event.results)
-      .slice(event.resultIndex)
-      .map((result) => result[0]?.transcript || '')
-      .join(' ')
-      .trim();
-    if (!transcript) {
-      queueVoiceRecognitionRestart();
-      return;
-    }
-    await sendGenericVoiceMessage(transcript);
-  };
-
-  voiceRecognition.onerror = (event) => {
-    if (event.error === 'not-allowed' || event.error === 'service-not-allowed') {
-      setVoiceStatus('muted', 'Mic blocked');
-      appendMessage('assistant', 'Browser speech recognition is blocked. Allow microphone and speech access, then try voice mode again.');
-      return;
-    }
-    if (event.error !== 'aborted') {
-      setVoiceStatus('processing', 'Voice recognition error');
-    }
-  };
-
-  voiceRecognition.onend = () => {
-    if (voiceModeKind === 'generic' && !micMuted && !isStreaming && !isSpeechPlaybackActive()) {
-      queueVoiceRecognitionRestart();
-    }
-  };
-
-  queueVoiceRecognitionRestart(150);
+  abortVoiceRecognition();
+  sendGenericVoiceMessage(transcript);
 }
 
 function appendVoiceTranscriptBanner(label) {
@@ -159,16 +427,32 @@ function appendVoiceTranscriptBanner(label) {
 
 function queueVoiceRecognitionRestart(delay = 350) {
   if (voiceModeKind !== 'generic' || micMuted || !voiceRecognition) return;
+  if (isStreaming || isSpeechPlaybackActive()) return;
   clearTimeout(voiceRecognitionRestartTimer);
+  const effectiveDelay = Math.max(delay, voiceCooldownUntil - Date.now(), 0);
   voiceRecognitionRestartTimer = setTimeout(() => {
+    voiceRecognitionRestartTimer = null;
+    if (
+      voiceModeKind !== 'generic'
+      || micMuted
+      || !voiceRecognition
+      || isStreaming
+      || isSpeechPlaybackActive()
+      || isRecognitionActive
+    ) {
+      return;
+    }
     try {
       voiceRecognition.start();
     } catch (e) {}
-  }, delay);
+  }, effectiveDelay);
 }
 
 async function streamInterviewStartForGenericVoice() {
+  abortVoiceRecognition();
+  stopAssistantSpeech();
   isStreaming = true;
+  let willSpeak = false;
   const msgEl = appendStreamingMessage();
   try {
     const res = await fetch(`/api/sessions/${currentSessionId}/start`, { method: 'POST' });
@@ -191,6 +475,7 @@ async function streamInterviewStartForGenericVoice() {
     if (!hadError) {
       if (fullContent) {
         finalizeStreamingMessage(msgEl, fullContent);
+        willSpeak = true;
         speakVoiceText(fullContent);
       } else {
         updateStreamingMessage(msgEl, 'Error: AI provider returned an empty response. Check AI Provider Settings.');
@@ -200,8 +485,9 @@ async function streamInterviewStartForGenericVoice() {
     updateStreamingMessage(msgEl, `Connection error: ${e.message}`);
   } finally {
     isStreaming = false;
-    if (!micMuted) {
-      queueVoiceRecognitionRestart();
+    // Do NOT restart mic while interviewer is speaking — speakVoiceText's onend handles it
+    if (!willSpeak && !micMuted && !isSpeechPlaybackActive()) {
+      queueVoiceRecognitionRestart(400);
     }
   }
 }
@@ -209,16 +495,18 @@ async function streamInterviewStartForGenericVoice() {
 async function sendGenericVoiceMessage(text, extra = {}, options = {}) {
   if (isStreaming || !currentSessionId) return;
 
-  const displayText = options.displayText || text;
-  const transcriptText = options.transcriptText || text;
+  // Hard stop mic BEFORE calling backend so nothing leaks during response/playback
+  abortVoiceRecognition();
+  stopAssistantSpeech();
+  clearPendingTranscript();
 
+  const displayText = options.displayText || text;
   appendMessage('user', displayText);
-  voiceTranscriptMessages.push({ role: 'user', content: transcriptText });
-  saveTranscriptToServer();
 
   isStreaming = true;
+  let willSpeak = false;
   const msgEl = appendStreamingMessage();
-  setVoiceStatus('processing', 'Processing...');
+  setVoiceStatus('processing', 'Interviewer thinking...');
 
   try {
     const payload = { message: text, language: currentLanguage, ...extra };
@@ -249,8 +537,8 @@ async function sendGenericVoiceMessage(text, extra = {}, options = {}) {
     if (!hadError) {
       if (fullContent.trim()) {
         finalizeStreamingMessage(msgEl, fullContent);
-        voiceTranscriptMessages.push({ role: 'assistant', content: fullContent.trim() });
-        saveTranscriptToServer();
+        // Note: backend /chat already persists both user & assistant turns — no duplicate transcript POST
+        willSpeak = true;
         speakVoiceText(fullContent);
       } else {
         updateStreamingMessage(msgEl, 'Error: AI provider returned an empty response. Check AI Provider Settings.');
@@ -260,45 +548,94 @@ async function sendGenericVoiceMessage(text, extra = {}, options = {}) {
     updateStreamingMessage(msgEl, `Connection error: ${e.message}`);
   } finally {
     isStreaming = false;
-    if (!micMuted && !isSpeechPlaybackActive()) {
-      queueVoiceRecognitionRestart();
+    if (!willSpeak && !micMuted && !isSpeechPlaybackActive()) {
+      queueVoiceRecognitionRestart(400);
     }
   }
 }
 
 function speakVoiceText(text) {
   const synth = window.speechSynthesis;
-  if (!synth || !text.trim()) {
-    if (!micMuted) queueVoiceRecognitionRestart();
-    return;
-  }
-
   const speakable = stripSpeechMarkup(text);
-  if (!speakable) {
-    if (!micMuted) queueVoiceRecognitionRestart();
+  if (!synth || !speakable) {
+    isAssistantSpeaking = false;
+    updateTurnActionButton();
+    if (!micMuted) queueVoiceRecognitionRestart(400);
     return;
   }
 
-  synth.cancel();
-  const utterance = new SpeechSynthesisUtterance(speakable);
-  utterance.rate = 1;
-  utterance.pitch = 1;
-  utterance.onstart = () => setVoiceStatus('speaking', 'Interviewer speaking...');
-  utterance.onend = () => {
-    if (!micMuted) queueVoiceRecognitionRestart(200);
+  // Always kill recognition FIRST so the mic never hears a single syllable of playback
+  abortVoiceRecognition();
+  clearPendingTranscript();
+
+  const myGen = ++speechGenerationId;
+  isAssistantSpeaking = true;
+  lastSpokenText = speakable;
+  updateTurnActionButton();
+  setVoiceStatus('speaking', 'Interviewer speaking (mic paused)...');
+
+  try { synth.cancel(); } catch (e) {}
+
+  const chunks = splitIntoSpeechChunks(speakable);
+  const selectedVoice = pickBestEnglishVoice();
+  let chunkIndex = 0;
+
+  const finishSpeaking = () => {
+    if (myGen !== speechGenerationId) return;
+    isAssistantSpeaking = false;
+    lastSpokenEndedAt = Date.now();
+    voiceCooldownUntil = Date.now() + VOICE_ECHO_COOLDOWN_MS;
+    updateTurnActionButton();
+    if (!micMuted && voiceModeKind === 'generic') {
+      setVoiceStatus('processing', 'Listening soon...');
+      queueVoiceRecognitionRestart(VOICE_ECHO_COOLDOWN_MS);
+    } else if (micMuted) {
+      setVoiceStatus('muted', 'Muted');
+    }
   };
-  utterance.onerror = () => {
-    if (!micMuted) queueVoiceRecognitionRestart(200);
+
+  const speakNextChunk = () => {
+    if (myGen !== speechGenerationId) return;
+    if (chunkIndex >= chunks.length) {
+      finishSpeaking();
+      return;
+    }
+
+    const utterance = new SpeechSynthesisUtterance(chunks[chunkIndex]);
+    chunkIndex += 1;
+    if (selectedVoice) utterance.voice = selectedVoice;
+    utterance.rate = 1.02;
+    utterance.pitch = 1.0;
+
+    utterance.onstart = () => {
+      if (myGen !== speechGenerationId) return;
+      isAssistantSpeaking = true;
+      setVoiceStatus('speaking', 'Interviewer speaking (mic paused)...');
+      updateTurnActionButton();
+    };
+    utterance.onend = () => {
+      if (myGen !== speechGenerationId) return;
+      speakNextChunk();
+    };
+    utterance.onerror = () => {
+      if (myGen !== speechGenerationId) return;
+      finishSpeaking();
+    };
+    synth.speak(utterance);
   };
-  synth.speak(utterance);
+
+  speakNextChunk();
 }
 
 function stripSpeechMarkup(text) {
   return String(text || '')
-    .replace(/```[\s\S]*?```/g, ' code block omitted ')
+    .replace(/```[\s\S]*?```/g, ' I have shared the code in the transcript. ')
     .replace(/`([^`]+)`/g, '$1')
-    .replace(/\[CODE\]/g, 'code')
-    .replace(/[#>*_\-\[\]\(\)]/g, ' ')
+    .replace(/\[CODE\]/g, '')
+    .replace(/\*\*([^*]+)\*\*/g, '$1')
+    .replace(/\*([^*]+)\*/g, '$1')
+    .replace(/^[#>*\-\d.]+\s+/gm, '')
+    .replace(/[#>*_\[\]]/g, ' ')
     .replace(/\s+/g, ' ')
     .trim();
 }
@@ -327,11 +664,16 @@ function onDataChannelOpen() {
 
   const banner = document.createElement('div');
   banner.className = 'transcript-banner';
-  banner.textContent = 'Live transcript — voice mode';
+  banner.textContent = 'Live transcript — voice mode (echo-guarded)';
   document.getElementById('chat-messages').appendChild(banner);
 
   const kickoff = "Hi, I'm ready for the interview. Let's get started.";
   appendMessage('user', kickoff);
+
+  // Mute outgoing mic while interviewer delivers opening greeting
+  isAssistantSpeaking = true;
+  setRealtimeMicEnabled(false);
+  updateTurnActionButton();
 
   const event = {
     type: 'conversation.item.create',
@@ -363,8 +705,12 @@ function onDataChannelMessage(e) {
   switch (event.type) {
     case 'response.output_audio_transcript.delta':
     case 'response.audio_transcript.delta':
+      clearTimeout(voiceCooldownTimer);
+      isAssistantSpeaking = true;
+      setRealtimeMicEnabled(false);
       handleAssistantTranscriptDelta(event.delta);
-      setVoiceStatus('speaking', 'Interviewer speaking...');
+      setVoiceStatus('speaking', 'Interviewer speaking (mic paused)...');
+      updateTurnActionButton();
       break;
 
     case 'response.output_audio_transcript.done':
@@ -374,8 +720,12 @@ function onDataChannelMessage(e) {
 
     case 'response.output_text.delta':
     case 'response.text.delta':
+      clearTimeout(voiceCooldownTimer);
+      isAssistantSpeaking = true;
+      setRealtimeMicEnabled(false);
       handleAssistantTranscriptDelta(event.delta);
-      setVoiceStatus('speaking', 'Interviewer speaking...');
+      setVoiceStatus('speaking', 'Interviewer speaking (mic paused)...');
+      updateTurnActionButton();
       break;
 
     case 'response.output_text.done':
@@ -400,14 +750,26 @@ function onDataChannelMessage(e) {
       if (currentAssistantTranscriptEl) {
         finalizeAssistantTranscript(currentAssistantTranscript);
       }
-      setVoiceStatus('listening', 'Listening...');
+      clearTimeout(voiceCooldownTimer);
+      lastSpokenEndedAt = Date.now();
+      voiceCooldownTimer = setTimeout(() => {
+        isAssistantSpeaking = false;
+        setRealtimeMicEnabled(!micMuted);
+        updateTurnActionButton();
+        if (!micMuted) {
+          setVoiceStatus('listening', 'Listening — speak naturally...');
+        }
+      }, VOICE_REALTIME_COOLDOWN_MS);
       break;
 
     case 'conversation.item.input_audio_transcription.completed':
       if (event.transcript && event.transcript.trim()) {
-        appendMessage('user', event.transcript.trim());
-        voiceTranscriptMessages.push({ role: 'user', content: event.transcript.trim() });
-        saveTranscriptToServer();
+        const t = event.transcript.trim();
+        if (!isLikelySelfEcho(t)) {
+          appendMessage('user', t);
+          voiceTranscriptMessages.push({ role: 'user', content: t });
+          saveTranscriptToServer();
+        }
       }
       break;
 
@@ -415,15 +777,22 @@ function onDataChannelMessage(e) {
       break;
 
     case 'input_audio_buffer.speech_started':
-      setVoiceStatus('listening', 'Listening...');
+      if (!isAssistantSpeaking && !micMuted) {
+        setVoiceStatus('listening', 'Listening...');
+      }
       break;
 
     case 'input_audio_buffer.speech_stopped':
-      setVoiceStatus('listening', 'Processing...');
+      if (!isAssistantSpeaking) {
+        setVoiceStatus('processing', 'Thinking...');
+      }
       break;
 
     case 'error':
       console.error('Realtime error:', event.error);
+      isAssistantSpeaking = false;
+      setRealtimeMicEnabled(!micMuted);
+      updateTurnActionButton();
       appendMessage('assistant', `Error: ${event.error?.message || JSON.stringify(event.error)}`);
       break;
   }
@@ -444,6 +813,7 @@ function finalizeAssistantTranscript(fullTranscript) {
     finalizeStreamingMessage(currentAssistantTranscriptEl, text);
   }
   if (text.trim()) {
+    lastSpokenText = text.trim();
     voiceTranscriptMessages.push({ role: 'assistant', content: text.trim() });
     saveTranscriptToServer();
   }
@@ -452,7 +822,7 @@ function finalizeAssistantTranscript(fullTranscript) {
 }
 
 async function saveTranscriptToServer() {
-  if (!currentSessionId || voiceTranscriptMessages.length === 0) return;
+  if (voiceModeKind !== 'realtime' || !currentSessionId || voiceTranscriptMessages.length === 0) return;
   const toSave = [...voiceTranscriptMessages];
   voiceTranscriptMessages = [];
   try {
@@ -482,6 +852,10 @@ function submitCodeVoice() {
       return;
     }
 
+    isAssistantSpeaking = true;
+    setRealtimeMicEnabled(false);
+    updateTurnActionButton();
+
     const event = {
       type: 'conversation.item.create',
       item: {
@@ -489,7 +863,7 @@ function submitCodeVoice() {
         role: 'user',
         content: [{
           type: 'input_text',
-          text: `Here's my code solution:\n\n${code}\n\nPlease review it.`
+          text: `Here's my code solution:\n\n${code}\n\nPlease review it concisely conceptually without reading code aloud.`
         }]
       }
     };
@@ -505,28 +879,36 @@ function submitCodeVoice() {
   }
 
   sendGenericVoiceMessage(
-    "Here's my code solution. Please review it.",
+    "Here's my code solution. Please review it briefly like a live voice interviewer.",
     {
       code,
       language: currentLanguage,
     },
     {
       displayText,
-      transcriptText: `[CODE]\n${code}`,
     }
   );
 }
 
 function toggleMic() {
   if (!voiceStream && voiceModeKind !== 'generic') return;
+
+  // Clicking mic while interviewer is speaking interrupts and opens the mic cleanly
+  if (isAssistantSpeaking) {
+    micMuted = false;
+    updateMicButton();
+    interruptAssistant();
+    return;
+  }
+
   micMuted = !micMuted;
-  if (voiceModeKind === 'realtime' && voiceStream) {
-    voiceStream.getTracks().forEach(t => { t.enabled = !micMuted; });
+  if (voiceModeKind === 'realtime') {
+    setRealtimeMicEnabled(!micMuted);
   } else if (voiceModeKind === 'generic') {
-    clearTimeout(voiceRecognitionRestartTimer);
     if (micMuted) {
-      try { voiceRecognition?.stop(); } catch (e) {}
-      window.speechSynthesis.cancel();
+      abortVoiceRecognition();
+      clearPendingTranscript();
+      stopAssistantSpeech();
     } else {
       queueVoiceRecognitionRestart(150);
     }
@@ -534,13 +916,14 @@ function toggleMic() {
   updateMicButton();
   setVoiceStatus(
     micMuted ? 'muted' : 'listening',
-    micMuted ? 'Muted' : 'Listening...'
+    micMuted ? 'Muted' : 'Listening — speak naturally...'
   );
 }
 
 function updateMicButton() {
   const btn = document.getElementById('mic-btn');
   const label = document.getElementById('mic-label');
+  if (!btn) return;
   if (micMuted) {
     btn.classList.add('muted');
     btn.classList.remove('active');
@@ -548,12 +931,13 @@ function updateMicButton() {
   } else {
     btn.classList.remove('muted');
     btn.classList.add('active');
-    if (label) label.textContent = 'Tap to mute';
+    if (label) label.textContent = isAssistantSpeaking ? 'Tap to interrupt' : 'Tap to mute';
   }
 }
 
 function setVoiceStatus(stateOrText, text) {
   const el = document.getElementById('voice-status');
+  if (!el) return;
   if (text) {
     el.textContent = text;
     el.className = 'voice-status ' + stateOrText;
@@ -561,6 +945,7 @@ function setVoiceStatus(stateOrText, text) {
     el.textContent = stateOrText;
     el.className = 'voice-status';
   }
+  updateMicButton();
 }
 
 function endVoiceSession() {
@@ -573,18 +958,23 @@ function endVoiceSession() {
 
 function cleanupVoice() {
   clearTimeout(voiceRecognitionRestartTimer);
+  clearTimeout(voiceCooldownTimer);
   voiceRecognitionRestartTimer = null;
+  voiceCooldownTimer = null;
+  cancelPendingSilenceTurn();
+  stopAssistantSpeech();
   voiceModeKind = null;
+  isRecognitionActive = false;
+  voiceCooldownUntil = 0;
+  clearPendingTranscript();
+
   if (voiceRecognition) {
     voiceRecognition.onstart = null;
     voiceRecognition.onresult = null;
     voiceRecognition.onerror = null;
     voiceRecognition.onend = null;
-    try { voiceRecognition.stop(); } catch {}
+    try { voiceRecognition.abort(); } catch {}
     voiceRecognition = null;
-  }
-  if (window.speechSynthesis) {
-    window.speechSynthesis.cancel();
   }
   if (voiceDc) {
     try { voiceDc.close(); } catch {}
@@ -594,14 +984,12 @@ function cleanupVoice() {
     try { voicePc.close(); } catch {}
     voicePc = null;
   }
-  if (voiceStream) {
-    voiceStream.getTracks().forEach(t => t.stop());
-    voiceStream = null;
-  }
+  releaseVoiceStream();
   if (voiceAudioEl) {
     voiceAudioEl.srcObject = null;
     voiceAudioEl = null;
   }
   currentAssistantTranscriptEl = null;
   currentAssistantTranscript = '';
+  updateTurnActionButton();
 }

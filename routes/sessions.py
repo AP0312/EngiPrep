@@ -45,7 +45,8 @@ def create():
             f"\nGenerate a novel, original problem in this category. Do not reuse well-known interview questions."
         )
 
-    system_message = config.SYSTEM_PROMPT + "\n\n" + config.SESSION_CONFIG + problem_block
+    base_prompt = config.VOICE_SYSTEM_PROMPT if mode == 'voice' else config.SYSTEM_PROMPT
+    system_message = base_prompt + "\n\n" + config.SESSION_CONFIG + problem_block
     session = sessions.create(focus, mode, problem_id, problem_title, system_message)
     session['language'] = data.get('language', 'python')
     sessions.save(session)
@@ -132,7 +133,12 @@ def chat(session_id):
                 max_messages=config.CHAT_HISTORY_MAX_MESSAGES,
                 max_chars=config.CHAT_HISTORY_MAX_CHARS,
             )
-            for text in ai.stream_chat(client, context_messages, max_tokens=config.CHAT_MAX_TOKENS, model=model):
+            max_tokens = (
+                config.VOICE_CHAT_MAX_TOKENS
+                if session.get('mode') == 'voice'
+                else config.CHAT_MAX_TOKENS
+            )
+            for text in ai.stream_chat(client, context_messages, max_tokens=max_tokens, model=model):
                 full_response += text
                 yield f"data: {json.dumps({'content': text})}\n\n"
 
@@ -193,7 +199,12 @@ def start_interview(session_id):
                 max_messages=config.CHAT_HISTORY_MAX_MESSAGES,
                 max_chars=config.CHAT_HISTORY_MAX_CHARS,
             )
-            for text in ai.stream_chat(client, context_messages, max_tokens=config.START_MAX_TOKENS, model=model):
+            max_tokens = (
+                config.VOICE_START_MAX_TOKENS
+                if session.get('mode') == 'voice'
+                else config.START_MAX_TOKENS
+            )
+            for text in ai.stream_chat(client, context_messages, max_tokens=max_tokens, model=model):
                 full_response += text
                 yield f"data: {json.dumps({'content': text})}\n\n"
 

@@ -691,6 +691,7 @@
         <!-- Voice mode controls -->
         <div class="voice-controls" id="voice-controls" style="display:none">
           <div class="voice-status" id="voice-status">Connecting...</div>
+          <div class="voice-live-transcript" id="voice-live-transcript" style="display:none"></div>
           <div class="voice-buttons">
             <button class="voice-action-btn" id="voice-submit-code-btn" onclick="submitCodeVoice()">
               <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"
@@ -721,6 +722,9 @@
               </button>
               <span class="mic-label" id="mic-label">Tap to mute</span>
             </div>
+            <button class="voice-action-btn" id="voice-turn-btn" onclick="handleVoiceTurnAction()" style="display:none">
+              Interrupt
+            </button>
             <button class="voice-action-btn voice-end-btn" onclick="endVoiceSession()">
               <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"
                 stroke-linecap="round" stroke-linejoin="round">
