@@ -52,12 +52,12 @@
             Voice
           </button>
         </div>
-        <button class="progress-chip" id="progress-chip" onclick="toggleProgressDrawer()">
+        <button class="progress-chip" id="progress-chip" onclick="toggleProgressDrawer()" title="Open Analytics Dashboard, Heatmap &amp; Retry Queue">
           <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"
             stroke-linecap="round" stroke-linejoin="round">
             <polyline points="22 12 18 12 15 21 9 3 6 12 2 12" />
           </svg>
-          <span id="progress-chip-text">0 / 0 done</span>
+          <span id="progress-chip-text">Dashboard · 0 / 0</span>
         </button>
         <button class="btn btn-ghost btn-sm" onclick="toggleHistoryDrawer()">
           <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"
@@ -466,6 +466,15 @@
                 <span>45-min Timed Pressure Mode</span>
               </label>
             </div>
+            <button class="sidebar-btn" onclick="toggleProgressDrawer()" title="Open Analytics Dashboard &amp; Weak-Topic Heatmap">
+              <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"
+                stroke-linecap="round" stroke-linejoin="round">
+                <line x1="18" y1="20" x2="18" y2="10" />
+                <line x1="12" y1="20" x2="12" y2="4" />
+                <line x1="6" y1="20" x2="6" y2="14" />
+              </svg>
+              Analytics Dashboard
+            </button>
             <button class="sidebar-btn" onclick="openSettingsModal()" title="AI Provider Settings">
               <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"
                 stroke-linecap="round" stroke-linejoin="round">
@@ -542,7 +551,7 @@
   <div class="drawer-overlay" id="progress-drawer-overlay" onclick="toggleProgressDrawer()"></div>
   <div class="drawer" id="progress-drawer">
     <div class="drawer-header">
-      <h3>Progress</h3>
+      <h3>Analytics Dashboard</h3>
       <button class="btn btn-ghost btn-sm" onclick="toggleProgressDrawer()">
         <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"
           stroke-linecap="round" stroke-linejoin="round">

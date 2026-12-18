@@ -103,39 +103,37 @@ function renderProgressDrawer() {
 
   if (totalAttempted === 0) {
     html += '<div class="empty-state">No problems attempted yet.<br>Start practicing to see your progress.</div>';
-    body.innerHTML = html;
-    return;
-  }
+  } else {
+    const cats = Object.entries(byCat)
+      .filter(([, d]) => d.done > 0)
+      .sort((a, b) => b[1].done - a[1].done);
 
-  const cats = Object.entries(byCat)
-    .filter(([, d]) => d.done > 0)
-    .sort((a, b) => b[1].done - a[1].done);
-
-  for (const [cat, data] of cats) {
-    const label = CATEGORY_LABELS[cat] || cat;
-    const catPct = (data.done / data.total * 100).toFixed(0);
-    html += `
-      <div class="progress-cat-section">
-        <div class="progress-cat-header">
-          <span class="progress-cat-name">${label}</span>
-          <span class="progress-cat-count">${data.done} / ${data.total}</span>
+    for (const [cat, data] of cats) {
+      const label = CATEGORY_LABELS[cat] || cat;
+      const catPct = (data.done / data.total * 100).toFixed(0);
+      html += `
+        <div class="progress-cat-section">
+          <div class="progress-cat-header">
+            <span class="progress-cat-name">${label}</span>
+            <span class="progress-cat-count">${data.done} / ${data.total}</span>
+          </div>
+          <div class="progress-bar-outer progress-bar-sm">
+            <div class="progress-bar-inner" style="width: ${catPct}%"></div>
+          </div>
+          <div class="progress-problems-list">
+            ${data.problems.map(p => {
+              const ratingClass = p.attempt.rating ? p.attempt.rating.replace(/\s+/g, '-').toLowerCase() : 'attempted';
+              const ratingLabel = p.attempt.rating || 'Attempted';
+              return `<div class="progress-problem-row">
+                <span class="status-dot status-dot-${ratingClass}"></span>
+                <span class="progress-problem-title">${escapeHtml(p.title)}</span>
+                <span class="progress-problem-rating">${ratingLabel}</span>
+              </div>`;
+            }).join('')}
+          </div>
         </div>
-        <div class="progress-bar-outer progress-bar-sm">
-          <div class="progress-bar-inner" style="width: ${catPct}%"></div>
-        </div>
-        <div class="progress-problems-list">
-          ${data.problems.map(p => {
-            const ratingClass = p.attempt.rating ? p.attempt.rating.replace(/\s+/g, '-').toLowerCase() : 'attempted';
-            const ratingLabel = p.attempt.rating || 'Attempted';
-            return `<div class="progress-problem-row">
-              <span class="status-dot status-dot-${ratingClass}"></span>
-              <span class="progress-problem-title">${escapeHtml(p.title)}</span>
-              <span class="progress-problem-rating">${ratingLabel}</span>
-            </div>`;
-          }).join('')}
-        </div>
-      </div>
-    `;
+      `;
+    }
   }
 
   body.innerHTML = html;

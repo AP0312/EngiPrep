@@ -192,7 +192,7 @@ function updateProgressChip() {
   const totalAttempted = Object.keys(attemptedProblems).length;
   const total = allProblems.length;
   const el = document.getElementById('progress-chip-text');
-  if (el) el.textContent = `${totalAttempted} / ${total} done`;
+  if (el) el.textContent = `Dashboard · ${totalAttempted}/${total}`;
 }
 
 function getFilteredProblems() {
