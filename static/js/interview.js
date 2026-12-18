@@ -50,6 +50,11 @@ async function startDirectInterview(problemId) {
 }
 
 async function startRandomInterview() {
+  const roundType = document.getElementById('round-type-select')?.value || 'dsa';
+  if (roundType === 'system_design' || roundType === 'behavioral') {
+    await startInterview(roundType, null);
+    return;
+  }
   const filtered = getFilteredProblems();
   if (filtered.length > 0) {
     const randomProblem = filtered[Math.floor(Math.random() * filtered.length)];
@@ -58,6 +63,10 @@ async function startRandomInterview() {
   }
   const focus = selectedCategory === 'all' ? 'general' : selectedCategory;
   await startInterview(focus, null);
+}
+
+async function startSelectedRound() {
+  await startRandomInterview();
 }
 
 async function startInterview(focus, problemId) {
