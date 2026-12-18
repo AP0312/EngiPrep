@@ -122,6 +122,26 @@ def get(session_id):
     })
 
 
+def _apply_voice_lang_instruction(context_messages, session):
+    if session.get('mode') != 'voice' or not context_messages:
+        return context_messages
+    vlang = session.get('voice_lang', 'en')
+    instructions = {
+        'hinglish': 'IMPORTANT: Reply in natural Hinglish (easy Hindi mixed with English tech terms, written in Roman/Latin script only, no markdown).',
+        'hi': 'IMPORTANT: Reply in natural, polite Hindi (keep technical terms in English where standard, no markdown).',
+        'en': 'IMPORTANT: Reply in natural spoken English (no markdown).',
+    }
+    note = instructions.get(vlang)
+    if not note:
+        return context_messages
+    msgs = [dict(m) for m in context_messages]
+    if msgs[0].get('role') == 'system':
+        msgs[0]['content'] = msgs[0]['content'] + '\n\n' + note
+    else:
+        msgs.insert(0, {'role': 'system', 'content': note})
+    return msgs
+
+
 @bp.route('/api/sessions/<session_id>/chat', methods=['POST'])
 def chat(session_id):
     try:
@@ -139,6 +159,8 @@ def chat(session_id):
     code = data.get('code', '')
     language = data.get('language', session.get('language', 'python'))
     session['language'] = language
+    if data.get('voice_lang') in ('en', 'hinglish', 'hi'):
+        session['voice_lang'] = data['voice_lang']
 
     if code.strip():
         session['code'] = code
@@ -182,6 +204,7 @@ def chat(session_id):
                 max_messages=config.CHAT_HISTORY_MAX_MESSAGES,
                 max_chars=config.CHAT_HISTORY_MAX_CHARS,
             )
+            context_messages = _apply_voice_lang_instruction(context_messages, session)
             max_tokens = (
                 config.VOICE_CHAT_MAX_TOKENS
                 if session.get('mode') == 'voice'
@@ -248,6 +271,7 @@ def start_interview(session_id):
                 max_messages=config.CHAT_HISTORY_MAX_MESSAGES,
                 max_chars=config.CHAT_HISTORY_MAX_CHARS,
             )
+            context_messages = _apply_voice_lang_instruction(context_messages, session)
             max_tokens = (
                 config.VOICE_START_MAX_TOKENS
                 if session.get('mode') == 'voice'

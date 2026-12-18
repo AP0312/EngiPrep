@@ -21,6 +21,37 @@ const VOICE_ECHO_FILTER_WINDOW_MS = 4500;
 let activeTtsAudio = null;
 let pttSpaceHeld = false;
 
+const OPENAI_TTS_VOICES = ['ash', 'alloy', 'coral', 'echo', 'fable', 'nova', 'onyx', 'sage', 'shimmer'];
+const VOICE_PREFS_KEY = 'engiprep_voice_prefs';
+
+function loadVoicePrefs() {
+  try {
+    const raw = localStorage.getItem(VOICE_PREFS_KEY);
+    return raw ? JSON.parse(raw) : {};
+  } catch {
+    return {};
+  }
+}
+
+function saveVoicePrefs(partial) {
+  try {
+    const merged = { ...loadVoicePrefs(), ...partial };
+    localStorage.setItem(VOICE_PREFS_KEY, JSON.stringify(merged));
+  } catch {}
+}
+
+function setVoiceConfigNotice(msg) {
+  const el = document.getElementById('voice-config-notice');
+  if (!el) return;
+  if (!msg) {
+    el.textContent = '';
+    el.style.display = 'none';
+    return;
+  }
+  el.textContent = msg;
+  el.style.display = 'block';
+}
+
 function getSelectedVoiceLang() {
   return document.getElementById('voice-lang-select')?.value || 'en';
 }
@@ -40,7 +71,102 @@ function getSelectedTtsEngine() {
   return document.getElementById('voice-tts-select')?.value || 'browser';
 }
 
+function getSelectedVoiceName() {
+  return document.getElementById('voice-name-select')?.value || '';
+}
+
+function populateVoiceNameDropdown() {
+  const select = document.getElementById('voice-name-select');
+  if (!select) return;
+  const prefs = loadVoicePrefs();
+  const engine = getSelectedTtsEngine();
+  select.innerHTML = '';
+
+  if (engine === 'openai') {
+    OPENAI_TTS_VOICES.forEach(v => {
+      const opt = document.createElement('option');
+      opt.value = v;
+      opt.textContent = v.charAt(0).toUpperCase() + v.slice(1);
+      select.appendChild(opt);
+    });
+    select.value = OPENAI_TTS_VOICES.includes(prefs.openaiVoice) ? prefs.openaiVoice : 'ash';
+    if (!shouldUseOpenAIRealtimeVoice()) {
+      setVoiceConfigNotice('OpenAI TTS needs an OpenAI API key in AI Provider Settings (using Browser TTS fallback).');
+    } else {
+      setVoiceConfigNotice('');
+    }
+    return;
+  }
+
+  const synth = window.speechSynthesis;
+  const voices = synth ? (synth.getVoices() || []) : [];
+  if (!voices.length) {
+    const opt = document.createElement('option');
+    opt.value = '';
+    opt.textContent = 'Default browser voice';
+    select.appendChild(opt);
+    return;
+  }
+
+  // Put English/Indian/Hindi voices first for convenience
+  const sorted = [...voices].sort((a, b) => {
+    const score = (v) => (/^hi(-|_|$)/i.test(v.lang) ? 0 : /^en-IN/i.test(v.lang) ? 1 : /^en(-|_|$)/i.test(v.lang) ? 2 : 3);
+    return score(a) - score(b) || a.name.localeCompare(b.name);
+  });
+
+  const autoOpt = document.createElement('option');
+  autoOpt.value = '';
+  autoOpt.textContent = 'Auto (best match)';
+  select.appendChild(autoOpt);
+
+  sorted.forEach(v => {
+    const opt = document.createElement('option');
+    opt.value = v.name;
+    opt.textContent = `${v.name} (${v.lang})`;
+    select.appendChild(opt);
+  });
+
+  if (prefs.browserVoice && sorted.some(v => v.name === prefs.browserVoice)) {
+    select.value = prefs.browserVoice;
+  } else {
+    select.value = '';
+  }
+
+  const selectedLang = getSelectedVoiceLang();
+  if (selectedLang === 'hi' && !voices.some(v => /^hi(-|_|$)/i.test(v.lang))) {
+    setVoiceConfigNotice('No Hindi voice installed on this system — pick a voice or switch to OpenAI TTS.');
+  } else {
+    setVoiceConfigNotice('');
+  }
+}
+
+function onVoiceTtsEngineChange() {
+  saveVoicePrefs({ engine: getSelectedTtsEngine() });
+  populateVoiceNameDropdown();
+}
+
+function onVoiceNameChange() {
+  const name = getSelectedVoiceName();
+  if (getSelectedTtsEngine() === 'openai') {
+    saveVoicePrefs({ openaiVoice: name });
+  } else {
+    saveVoicePrefs({ browserVoice: name });
+  }
+}
+
+function previewSelectedVoice() {
+  const lang = getSelectedVoiceLang();
+  const sample = lang === 'hi'
+    ? 'Namaste! Chaliye aapka coding interview start karte hain.'
+    : lang === 'hinglish'
+      ? 'Hey! Chaliye coding interview start karte hain, pehle approach batao.'
+      : 'Hi, thanks for joining! Walk me through your approach when you are ready.';
+  speakVoiceText(sample, { isPreview: true });
+}
+
 function onVoiceConfigChange() {
+  saveVoicePrefs({ lang: getSelectedVoiceLang() });
+  populateVoiceNameDropdown();
   if (voiceRecognition) {
     voiceRecognition.lang = getSpeechRecognitionLang();
     if (isRecognitionActive && !isAssistantSpeaking && !micMuted) {
@@ -48,6 +174,20 @@ function onVoiceConfigChange() {
       queueVoiceRecognitionRestart(200);
     }
   }
+}
+
+if (typeof document !== 'undefined') {
+  document.addEventListener('DOMContentLoaded', () => {
+    const prefs = loadVoicePrefs();
+    const langSel = document.getElementById('voice-lang-select');
+    const ttsSel = document.getElementById('voice-tts-select');
+    if (langSel && prefs.lang) langSel.value = prefs.lang;
+    if (ttsSel && prefs.engine) ttsSel.value = prefs.engine;
+    populateVoiceNameDropdown();
+    if (window.speechSynthesis && 'onvoiceschanged' in window.speechSynthesis) {
+      window.speechSynthesis.onvoiceschanged = () => populateVoiceNameDropdown();
+    }
+  });
 }
 
 function onVoicePttToggle() {
@@ -161,6 +301,13 @@ function pickBestEnglishVoice() {
   if (!synth) return null;
   const voices = synth.getVoices() || [];
   if (!voices.length) return null;
+
+  // Respect explicit user voice selection first!
+  const chosenName = getSelectedVoiceName();
+  if (chosenName) {
+    const exact = voices.find(v => v.name === chosenName);
+    if (exact) return exact;
+  }
 
   const selectedLang = getSelectedVoiceLang();
   if (selectedLang === 'hi') {
@@ -595,7 +742,7 @@ async function sendGenericVoiceMessage(text, extra = {}, options = {}) {
   setVoiceStatus('processing', 'Interviewer thinking...');
 
   try {
-    const payload = { message: text, language: currentLanguage, ...extra };
+    const payload = { message: text, language: currentLanguage, voice_lang: getSelectedVoiceLang(), ...extra };
     const res = await fetch(`/api/sessions/${currentSessionId}/chat`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
@@ -640,13 +787,13 @@ async function sendGenericVoiceMessage(text, extra = {}, options = {}) {
   }
 }
 
-function speakVoiceText(text) {
+function speakVoiceText(text, options = {}) {
   const synth = window.speechSynthesis;
   const speakable = stripSpeechMarkup(text);
   if (!synth || !speakable) {
     isAssistantSpeaking = false;
     updateTurnActionButton();
-    if (!micMuted) queueVoiceRecognitionRestart(400);
+    if (!micMuted && !options.isPreview) queueVoiceRecognitionRestart(400);
     return;
   }
 
@@ -681,13 +828,19 @@ function speakVoiceText(text) {
   };
 
   if (getSelectedTtsEngine() === 'openai') {
+    const selectedOpenAIVoice = getSelectedVoiceName() || 'ash';
     fetch('/api/voice/tts', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ text: speakable }),
+      body: JSON.stringify({ text: speakable, voice: selectedOpenAIVoice }),
     }).then(async (res) => {
       if (myGen !== speechGenerationId) return;
-      if (!res.ok) throw new Error('OpenAI TTS unavailable');
+      if (!res.ok) {
+        const errData = await res.json().catch(() => ({}));
+        setVoiceConfigNotice(`OpenAI TTS unavailable: ${errData.error || 'fallback to Browser TTS'}`);
+        throw new Error('OpenAI TTS unavailable');
+      }
+      setVoiceConfigNotice('');
       const blob = await res.blob();
       if (myGen !== speechGenerationId) return;
       const url = URL.createObjectURL(blob);

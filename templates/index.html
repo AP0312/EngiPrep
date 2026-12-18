@@ -734,15 +734,20 @@
               <option value="hinglish">Hinglish</option>
               <option value="hi">Hindi</option>
             </select>
-            <select id="voice-tts-select" class="voice-mini-select" onchange="onVoiceConfigChange()" title="Voice engine">
+            <select id="voice-tts-select" class="voice-mini-select" onchange="onVoiceTtsEngineChange()" title="Voice engine">
               <option value="browser">Browser TTS</option>
               <option value="openai">OpenAI TTS</option>
             </select>
+            <select id="voice-name-select" class="voice-mini-select" onchange="onVoiceNameChange()" title="Select interviewer voice" style="max-width:160px">
+              <option value="">Default voice</option>
+            </select>
+            <button type="button" class="voice-mini-select" onclick="previewSelectedVoice()" title="Preview selected voice" style="cursor:pointer">▶ Test</button>
             <label class="voice-ptt-label" title="Hold Spacebar to speak, release to send">
               <input type="checkbox" id="voice-ptt-toggle" onchange="onVoicePttToggle()">
               <span>Push-to-Talk (Space)</span>
             </label>
           </div>
+          <div id="voice-config-notice" class="voice-config-notice" style="display:none;font-size:11px;color:#b45309;text-align:center"></div>
           <div class="voice-status" id="voice-status">Connecting...</div>
           <div class="voice-live-transcript" id="voice-live-transcript" style="display:none"></div>
           <div class="voice-buttons">
