@@ -4429,3 +4429,240 @@ body::after {
   border-color: rgba(99, 102, 241, 0.35);
   color: var(--accent);
 }
+
+/* ── Custom Stdin Box ── */
+
+.custom-stdin-input {
+  width: 100%;
+  min-height: 96px;
+  height: 100%;
+  box-sizing: border-box;
+  padding: 10px 12px;
+  border: none;
+  outline: none;
+  resize: none;
+  background: transparent;
+  color: var(--text-primary);
+  font-family: var(--font-mono);
+  font-size: 12px;
+  line-height: 1.5;
+}
+
+/* ── Progressive Hint Ladder ── */
+
+.hint-counter-badge {
+  margin-left: auto;
+  font-size: 10px;
+  font-weight: 600;
+  padding: 2px 6px;
+  border-radius: 999px;
+  background: rgba(99, 102, 241, 0.12);
+  color: var(--accent);
+}
+
+.hint-ladder-bar {
+  display: flex;
+  gap: 4px;
+  padding: 8px;
+  border-bottom: 1px solid var(--border);
+  background: var(--bg-secondary);
+  flex-shrink: 0;
+}
+
+.hint-step-btn {
+  flex: 1;
+  padding: 5px 6px;
+  font-size: 10px;
+  font-weight: 600;
+  font-family: var(--font-sans);
+  border-radius: 6px;
+  border: 1px solid var(--border);
+  background: var(--bg-primary);
+  color: var(--text-primary);
+  cursor: pointer;
+  white-space: nowrap;
+  transition: all 0.12s;
+}
+
+.hint-step-btn:hover:not(:disabled) {
+  border-color: var(--accent);
+  color: var(--accent);
+}
+
+.hint-step-btn:disabled {
+  opacity: 0.45;
+  cursor: not-allowed;
+}
+
+.hint-step-btn.used {
+  background: rgba(99, 102, 241, 0.12);
+  border-color: rgba(99, 102, 241, 0.35);
+  color: var(--accent);
+}
+
+.hint-message .message-label {
+  color: var(--accent);
+}
+
+/* ── Visual Interview Scorecard Modal ── */
+
+.scorecard-modal-content {
+  max-width: 660px;
+}
+
+.scorecard-loading {
+  padding: 28px 16px;
+  text-align: center;
+  color: var(--text-muted);
+  font-size: 13px;
+}
+
+.scorecard-hero {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 12px;
+  margin-bottom: 14px;
+}
+
+.scorecard-verdict-wrap {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+}
+
+.scorecard-verdict {
+  padding: 5px 12px;
+  border-radius: 999px;
+  font-size: 12px;
+  font-weight: 700;
+  letter-spacing: 0.3px;
+}
+
+.verdict-good {
+  background: rgba(34, 197, 94, 0.15);
+  color: #15803d;
+}
+
+.verdict-mid {
+  background: rgba(245, 158, 11, 0.18);
+  color: #b45309;
+}
+
+.verdict-low {
+  background: rgba(239, 68, 68, 0.15);
+  color: #b91c1c;
+}
+
+.scorecard-overall {
+  font-size: 24px;
+  font-weight: 800;
+  color: var(--text-primary);
+}
+
+.scorecard-overall span {
+  font-size: 13px;
+  font-weight: 500;
+  color: var(--text-muted);
+}
+
+.scorecard-pills {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.scorecard-pill {
+  font-size: 11px;
+  font-weight: 600;
+  font-family: var(--font-mono);
+  padding: 3px 8px;
+  border-radius: 6px;
+  background: var(--bg-secondary);
+  border: 1px solid var(--border);
+  color: var(--text-secondary);
+}
+
+.scorecard-summary {
+  margin: 0 0 16px;
+  font-size: 13px;
+  line-height: 1.55;
+  color: var(--text-primary);
+}
+
+.scorecard-dims {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  margin-bottom: 16px;
+}
+
+.scorecard-dim-row {
+  display: flex;
+  justify-content: space-between;
+  font-size: 12px;
+  font-weight: 600;
+  margin-bottom: 4px;
+}
+
+.scorecard-dim-score {
+  font-family: var(--font-mono);
+  color: var(--text-secondary);
+}
+
+.scorecard-bar-track {
+  height: 7px;
+  border-radius: 999px;
+  background: var(--bg-tertiary, rgba(0, 0, 0, 0.08));
+  overflow: hidden;
+}
+
+.scorecard-bar-fill {
+  height: 100%;
+  border-radius: 999px;
+  transition: width 0.35s ease;
+}
+
+.bar-good { background: #16a34a; }
+.bar-mid { background: #d97706; }
+.bar-low { background: #dc2626; }
+
+.scorecard-dim-comment {
+  font-size: 11px;
+  color: var(--text-muted);
+  margin-top: 3px;
+}
+
+.scorecard-lists {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 12px;
+}
+
+.scorecard-list-card {
+  padding: 12px;
+  border-radius: 8px;
+  border: 1px solid var(--border);
+  background: var(--bg-secondary);
+}
+
+.scorecard-list-card h4 {
+  margin: 0 0 6px;
+  font-size: 12px;
+  font-weight: 700;
+}
+
+.scorecard-list-card ul {
+  margin: 0;
+  padding-left: 16px;
+  font-size: 12px;
+  line-height: 1.5;
+  color: var(--text-secondary);
+}
+
+@media (max-width: 600px) {
+  .scorecard-lists {
+    grid-template-columns: 1fr;
+  }
+}

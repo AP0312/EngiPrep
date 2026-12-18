@@ -111,11 +111,12 @@ function updateRunButtonsForLanguage() {
     runBtn.title = meta.status || '';
   }
   if (runTestsBtn) {
-    const isPython = currentLanguage === 'python';
-    runTestsBtn.disabled = !isPython;
-    runTestsBtn.title = isPython
-      ? 'Generate and run Python interview tests'
-      : 'Generated interview tests currently support Python only';
+    const supportedTestLangs = new Set(['python', 'javascript', 'c', 'cpp', 'java']);
+    const canRunTests = supportedTestLangs.has(currentLanguage);
+    runTestsBtn.disabled = !canRunTests;
+    runTestsBtn.title = canRunTests
+      ? `Run automated interview tests (${LANGUAGE_CONFIG[currentLanguage]?.label || currentLanguage})`
+      : 'Automated interview tests are not available for SQL (use Run instead)';
   }
 }
 
@@ -431,6 +432,9 @@ function clearOutput() {
   const activeTab = document.querySelector('.output-tab.selected')?.dataset.tab;
   if (activeTab === 'output') {
     document.getElementById('output-pre').innerHTML = '<span class="output-placeholder">Run your code to see output here.</span>';
+  } else if (activeTab === 'input') {
+    const stdinEl = document.getElementById('custom-stdin');
+    if (stdinEl) stdinEl.value = '';
   } else {
     document.getElementById('tests-placeholder').style.display = '';
     document.getElementById('tests-results-container').innerHTML = '';
@@ -471,10 +475,11 @@ async function runCode() {
   document.getElementById('run-btn').disabled = true;
 
   try {
+    const stdin = document.getElementById('custom-stdin')?.value || '';
     const res = await fetch('/api/run', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ code, language: currentLanguage }),
+      body: JSON.stringify({ code, language: currentLanguage, stdin }),
     });
     const data = await res.json();
 
@@ -552,11 +557,17 @@ async function runTests() {
     });
     const data = await res.json();
 
-    if (data.error) {
+    if (data.error && (!data.results || data.results.length === 0)) {
+      if (Array.isArray(data.diagnostics) && data.diagnostics.length > 0) {
+        applyEditorDiagnostics(data.diagnostics);
+      }
       container.innerHTML = `<div class="tests-error">${escapeHtml(data.error)}</div>`;
       return;
     }
 
+    if (Array.isArray(data.diagnostics)) {
+      applyEditorDiagnostics(data.diagnostics);
+    }
     container.innerHTML = renderEditorTestResults(data);
   } catch (e) {
     container.innerHTML = `<div class="tests-error">Connection error: ${escapeHtml(e.message)}</div>`;

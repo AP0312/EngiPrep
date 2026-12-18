@@ -88,6 +88,7 @@ async function startInterview(focus, problemId) {
     currentSessionId = data.id;
     currentInterviewProblemId = problemId != null ? String(problemId) : null;
     interviewTutorHistory = [];
+    if (typeof resetHintLadder === 'function') resetHintLadder();
     const tutorMessages = document.getElementById('interview-tutor-messages');
     if (tutorMessages) tutorMessages.innerHTML = '<div class="study-chat-placeholder">Ask for hints, concept explanations, or complexity guidance. The tutor won\'t give away the solution.</div>';
     setTutorSidebar(false);
@@ -166,6 +167,11 @@ async function resumeSession(id) {
   editor.setOption('indentWithTabs', langConfig.indentWithTabs);
 
   const container = document.getElementById('chat-messages');
+  if (typeof resetHintLadder === 'function') {
+    unlockedHintLevel = Math.min(3, Number(session.hints_used_count) || 0);
+    updateHintLadderUI();
+  }
+  activeScorecard = session.scorecard || null;
   currentInterviewProblemId = session.problem_id != null ? String(session.problem_id) : null;
   if (session.problem_id != null) {
     const resumeProblem = allProblems.find(p => String(p.id) === String(session.problem_id));
@@ -211,8 +217,153 @@ function switchInterviewToStudy() {
 
 function endCurrentInterview() {
   if (!currentSessionId) return;
-  fetch(`/api/sessions/${currentSessionId}/end`, { method: 'POST' });
+  openScorecardModal(true);
+}
+
+let activeScorecard = null;
+
+function closeScorecardModal() {
+  const modal = document.getElementById('scorecard-modal');
+  if (modal) modal.style.display = 'none';
+}
+
+function finishAndExitInterview() {
+  if (currentSessionId) {
+    fetch(`/api/sessions/${currentSessionId}/end`, { method: 'POST' });
+  }
+  closeScorecardModal();
   exitInterview();
+}
+
+function verdictClass(verdict) {
+  const v = String(verdict || '').toLowerCase();
+  if (v.includes('strong hire') || v === 'hire') return 'verdict-good';
+  if (v.includes('lean hire') || v === 'mixed') return 'verdict-mid';
+  return 'verdict-low';
+}
+
+function renderScorecard(sc) {
+  const dimLabels = {
+    communication: 'Communication',
+    problem_solving: 'Problem Solving',
+    code_quality: 'Code Quality',
+    edge_cases: 'Edge Cases',
+    complexity: 'Complexity',
+  };
+  const dimsHtml = Object.entries(dimLabels).map(([key, label]) => {
+    const entry = (sc.dimensions && sc.dimensions[key]) || { score: 0, comment: '' };
+    const score = Math.max(0, Math.min(5, Number(entry.score) || 0));
+    const pct = (score / 5) * 100;
+    const barCls = score >= 4 ? 'bar-good' : (score >= 3 ? 'bar-mid' : 'bar-low');
+    return `
+      <div class="scorecard-dim">
+        <div class="scorecard-dim-row">
+          <span class="scorecard-dim-label">${escapeHtml(label)}</span>
+          <span class="scorecard-dim-score">${score}/5</span>
+        </div>
+        <div class="scorecard-bar-track"><div class="scorecard-bar-fill ${barCls}" style="width:${pct}%"></div></div>
+        <div class="scorecard-dim-comment">${escapeHtml(entry.comment || '')}</div>
+      </div>`;
+  }).join('');
+
+  const strengthsHtml = (sc.strengths || []).map(s => `<li>${escapeHtml(s)}</li>`).join('') || '<li>—</li>';
+  const improveHtml = (sc.improvements || []).map(s => `<li>${escapeHtml(s)}</li>`).join('') || '<li>—</li>';
+
+  return `
+    <div class="scorecard-hero">
+      <div class="scorecard-verdict-wrap">
+        <span class="scorecard-verdict ${verdictClass(sc.verdict)}">${escapeHtml(sc.verdict)}</span>
+        <span class="scorecard-overall">${Number(sc.overall_score || 0).toFixed(1)} <span>/ 5.0</span></span>
+      </div>
+      <div class="scorecard-pills">
+        <span class="scorecard-pill">Time: ${escapeHtml(sc.time_complexity || 'N/A')}</span>
+        <span class="scorecard-pill">Space: ${escapeHtml(sc.space_complexity || 'N/A')}</span>
+        <span class="scorecard-pill">Hints: ${Number(sc.hints_used || 0)}/3</span>
+      </div>
+    </div>
+    ${sc.summary ? `<p class="scorecard-summary">${escapeHtml(sc.summary)}</p>` : ''}
+    <div class="scorecard-dims">${dimsHtml}</div>
+    <div class="scorecard-lists">
+      <div class="scorecard-list-card">
+        <h4>Strengths</h4>
+        <ul>${strengthsHtml}</ul>
+      </div>
+      <div class="scorecard-list-card">
+        <h4>To Improve</h4>
+        <ul>${improveHtml}</ul>
+      </div>
+    </div>`;
+}
+
+async function openScorecardModal(autoEnd = false) {
+  if (!currentSessionId) return;
+  const modal = document.getElementById('scorecard-modal');
+  const body = document.getElementById('scorecard-modal-body');
+  const exportBtn = document.getElementById('scorecard-export-btn');
+  if (!modal || !body) return;
+
+  modal.style.display = 'flex';
+  if (exportBtn) exportBtn.style.display = 'none';
+  body.innerHTML = '<div class="scorecard-loading">Evaluating your interview &amp; building scorecard...</div>';
+
+  if (autoEnd) {
+    stopTimer();
+    cleanupVoice();
+  }
+
+  try {
+    const res = await fetch(`/api/sessions/${currentSessionId}/evaluate`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        code: typeof editor !== 'undefined' && editor ? editor.getValue() : '',
+        language: currentLanguage,
+        force_refresh: !autoEnd ? false : true,
+      }),
+    });
+    const data = await res.json().catch(() => ({}));
+    if (!res.ok || !data.scorecard) {
+      body.innerHTML = `<div class="tests-error">${escapeHtml(data.error || `Could not evaluate session (HTTP ${res.status})`)}</div>`;
+      return;
+    }
+    activeScorecard = data.scorecard;
+    body.innerHTML = renderScorecard(data.scorecard);
+    if (exportBtn) exportBtn.style.display = 'inline-flex';
+  } catch (e) {
+    body.innerHTML = `<div class="tests-error">Connection error: ${escapeHtml(e.message)}</div>`;
+  }
+}
+
+function exportScorecardMarkdown() {
+  if (!activeScorecard) return;
+  const sc = activeScorecard;
+  const lines = [
+    `# Interview Scorecard: ${sc.problem_title || 'Coding Interview'}`,
+    '',
+    `- **Verdict:** ${sc.verdict}`,
+    `- **Overall Score:** ${Number(sc.overall_score || 0).toFixed(1)} / 5.0`,
+    `- **Time Complexity:** ${sc.time_complexity || 'N/A'}`,
+    `- **Space Complexity:** ${sc.space_complexity || 'N/A'}`,
+    `- **Hints Used:** ${sc.hints_used || 0}/3`,
+    '',
+    '## Summary',
+    sc.summary || '',
+    '',
+    '## Dimensions',
+    ...Object.entries(sc.dimensions || {}).map(([k, v]) => `- **${k.replace('_', ' ')}:** ${v.score}/5 — ${v.comment}`),
+    '',
+    '## Strengths',
+    ...(sc.strengths || []).map(s => `- ${s}`),
+    '',
+    '## Areas to Improve',
+    ...(sc.improvements || []).map(s => `- ${s}`),
+  ];
+  const blob = new Blob([lines.join('\n')], { type: 'text/markdown;charset=utf-8' });
+  const a = document.createElement('a');
+  a.href = URL.createObjectURL(blob);
+  a.download = `engiprep-scorecard-${currentSessionId || 'session'}.md`;
+  a.click();
+  URL.revokeObjectURL(a.href);
 }
 
 // ── TEXT CHAT ──

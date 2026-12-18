@@ -122,6 +122,7 @@
           Tutor
         </button>
         <span id="timer-display" class="timer">00:00</span>
+        <button class="btn btn-secondary btn-sm" id="scorecard-btn" onclick="openScorecardModal(false)">Scorecard</button>
         <button class="btn btn-danger btn-sm" onclick="endCurrentInterview()">End Interview</button>
       </div>
     </div>
@@ -773,6 +774,7 @@
           <div class="output-tabs">
             <button class="output-tab selected" data-tab="output" onclick="switchOutputTab(this)">Output</button>
             <button class="output-tab" data-tab="tests" onclick="switchOutputTab(this)">Tests</button>
+            <button class="output-tab" data-tab="input" onclick="switchOutputTab(this)">Input</button>
             <div class="output-tab-actions">
               <button class="btn btn-ghost btn-sm" onclick="clearOutput()">Clear</button>
               <button class="btn btn-ghost btn-sm" onclick="toggleOutputPanel()">
@@ -793,6 +795,10 @@
                 cases.</div>
               <div id="tests-results-container"></div>
             </div>
+            <div class="output-content" id="input-content">
+              <textarea id="custom-stdin" class="custom-stdin-input"
+                placeholder="Custom stdin input (passed to your program when you click Run)..."></textarea>
+            </div>
           </div>
         </div>
       </div>
@@ -806,6 +812,12 @@
             <line x1="12" y1="17" x2="12.01" y2="17" />
           </svg>
           <span>Tutor</span>
+          <span id="hint-counter-badge" class="hint-counter-badge">0/3 hints</span>
+        </div>
+        <div class="hint-ladder-bar" id="hint-ladder-bar">
+          <button type="button" class="hint-step-btn" data-hint-level="1" onclick="requestProgressiveHint(1)">Hint 1 · Nudge</button>
+          <button type="button" class="hint-step-btn" data-hint-level="2" onclick="requestProgressiveHint(2)" disabled>Hint 2 · Pattern</button>
+          <button type="button" class="hint-step-btn" data-hint-level="3" onclick="requestProgressiveHint(3)" disabled>Hint 3 · Outline</button>
         </div>
         <div class="interview-tutor-messages" id="interview-tutor-messages">
           <div class="study-chat-placeholder">Ask for hints, concept explanations, or complexity guidance. The tutor
@@ -837,6 +849,24 @@
   <script src="https://cdnjs.cloudflare.com/ajax/libs/codemirror/5.65.16/addon/edit/matchbrackets.min.js"></script>
   <script src="https://cdnjs.cloudflare.com/ajax/libs/marked/12.0.0/marked.min.js"></script>
   <script src="https://cdn.jsdelivr.net/npm/katex@0.16.9/dist/katex.min.js"></script>
+  <!-- SCORECARD MODAL -->
+  <div id="scorecard-modal" class="modal" style="display:none">
+    <div class="modal-content settings-modal-content scorecard-modal-content">
+      <div class="settings-modal-header">
+        <h2 style="margin:0">📊 Interview Scorecard</h2>
+        <button class="btn btn-ghost btn-sm" onclick="closeScorecardModal()">✕</button>
+      </div>
+      <div class="settings-modal-body" id="scorecard-modal-body">
+        <div class="scorecard-loading">Evaluating your interview...</div>
+      </div>
+      <div class="settings-modal-footer">
+        <button class="btn btn-secondary btn-sm" id="scorecard-export-btn" onclick="exportScorecardMarkdown()" style="display:none">Export Markdown</button>
+        <button class="btn btn-secondary btn-sm" onclick="closeScorecardModal()">Keep Reviewing</button>
+        <button class="btn btn-primary btn-sm" onclick="finishAndExitInterview()">Finish &amp; Exit</button>
+      </div>
+    </div>
+  </div>
+
   <!-- SETTINGS MODAL -->
   <div id="settings-modal" class="modal" style="display:none">
     <div class="modal-content settings-modal-content">

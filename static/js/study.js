@@ -355,3 +355,74 @@ async function sendInterviewTutorMessage() {
   input.disabled = false;
   input.focus();
 }
+
+// ── PROGRESSIVE HINT LADDER ──
+
+let unlockedHintLevel = 0;
+
+function resetHintLadder() {
+  unlockedHintLevel = 0;
+  updateHintLadderUI();
+}
+
+function updateHintLadderUI() {
+  const badge = document.getElementById('hint-counter-badge');
+  if (badge) badge.textContent = `${unlockedHintLevel}/3 hints`;
+  document.querySelectorAll('.hint-step-btn').forEach(btn => {
+    const lvl = Number(btn.dataset.hintLevel);
+    btn.classList.toggle('used', lvl <= unlockedHintLevel);
+    btn.disabled = lvl > unlockedHintLevel + 1;
+  });
+}
+
+async function requestProgressiveHint(level) {
+  if (!currentSessionId) {
+    alert('Start an interview first to request progressive hints.');
+    return;
+  }
+  if (!tutorSidebarOpen) {
+    setTutorSidebar(true);
+  }
+
+  const btn = document.querySelector(`.hint-step-btn[data-hint-level="${level}"]`);
+  const allBtns = document.querySelectorAll('.hint-step-btn');
+  allBtns.forEach(b => { b.disabled = true; });
+  const prevText = btn ? btn.textContent : '';
+  if (btn) btn.textContent = 'Loading...';
+
+  const container = document.getElementById('interview-tutor-messages');
+  const placeholder = container?.querySelector('.study-chat-placeholder');
+  if (placeholder) placeholder.remove();
+
+  const labelNames = { 1: 'Hint 1 · Nudge', 2: 'Hint 2 · Pattern', 3: 'Hint 3 · Outline' };
+  const msgEl = document.createElement('div');
+  msgEl.className = 'message assistant hint-message';
+  msgEl.innerHTML = `<div class="message-label">${labelNames[level] || `Hint ${level}`}</div><div class="message-bubble"><div class="typing-indicator"><div class="typing-dot"></div><div class="typing-dot"></div><div class="typing-dot"></div></div></div>`;
+  container.appendChild(msgEl);
+  container.scrollTop = container.scrollHeight;
+
+  try {
+    const res = await fetch(`/api/sessions/${currentSessionId}/hint`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        level,
+        code: typeof editor !== 'undefined' && editor ? editor.getValue() : '',
+        language: currentLanguage,
+      }),
+    });
+    const data = await res.json().catch(() => ({}));
+    if (!res.ok || !data.hint) {
+      msgEl.querySelector('.message-bubble').innerHTML = `Error: ${escapeHtml(data.error || `Server error ${res.status}`)}`;
+      return;
+    }
+    msgEl.querySelector('.message-bubble').innerHTML = renderMarkdown(data.hint);
+    container.scrollTop = container.scrollHeight;
+    unlockedHintLevel = Math.max(unlockedHintLevel, level);
+  } catch (e) {
+    msgEl.querySelector('.message-bubble').innerHTML = `Connection error: ${escapeHtml(e.message)}`;
+  } finally {
+    if (btn && prevText) btn.textContent = prevText;
+    updateHintLadderUI();
+  }
+}
